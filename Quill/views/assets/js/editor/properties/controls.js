@@ -9,6 +9,7 @@ import { dimensionControl } from './dimension-control.js';
 import { spacingControl } from './spacing-control.js';
 import { segmentedControl } from './segmented-control.js';
 import { backgroundImageControl, backgroundPositionControl } from './background-control.js';
+import { filterControl } from './filter-control.js';
 
 const dimensions = /^(?:(?:min-|max-)?(?:width|height)|font-size|line-height|letter-spacing|word-spacing|text-indent|text-underline-offset|text-decoration-thickness|gap|row-gap|column-gap|top|right|bottom|left|flex-basis|border-width)$/;
 export function mountGroups({ container, editor, signal }, groups) {
@@ -48,8 +49,9 @@ export function mountGroups({ container, editor, signal }, groups) {
             const composite = property === 'font-family' && editor.fonts?.catalog?.length ? fontControl(editor, signal)
                 : property.includes('color') ? colorControl(property, label, editor, signal)
                 : ['box-shadow', 'text-shadow'].includes(property) ? shadowControl(property, editor, signal)
-                : property === 'background-image' ? backgroundImageControl(editor, signal)
+                : property === 'background-image' || (property === 'content' && editor.editingContext?.type === 'animation') ? backgroundImageControl(editor, signal, property)
                 : property === 'background-position' ? backgroundPositionControl(editor, signal)
+                : ['filter', 'backdrop-filter'].includes(property) ? filterControl(property, label, apply, signal)
                 : property === 'opacity' ? opacityControl(apply, signal)
                 : ['grid-template-columns', 'grid-template-rows'].includes(property) ? trackControl(property, label, apply, signal)
                 : options ? segmentedControl(property, options, apply, signal, label)
@@ -59,6 +61,7 @@ export function mountGroups({ container, editor, signal }, groups) {
                 if (property.includes('color')) row.classList.add('editor-property-color');
                 if (['box-shadow', 'text-shadow'].includes(property)) row.classList.add('editor-property-stacked');
                 if (options || ['background-position', 'font-family'].includes(property)) row.classList.add('editor-property-stacked');
+                if (['filter', 'backdrop-filter'].includes(property)) row.classList.add('editor-property-stacked');
             } else {
                 control = document.createElement(options ? 'select' : 'input');
                 control.dataset.style = property;

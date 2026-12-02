@@ -164,27 +164,71 @@ export function transformControl(editor, signal, prefix) {
     const hint = document.createElement('p'); hint.className = 'editor-viewport-note';
     hint.textContent = 'Changes the block’s appearance without moving surrounding elements.';
     element.append(hint);
-    const fields = new Map();
-    function field(key, label, unit, apply, parent = element) {
+    const fields = new Map(), sliders = new Map();
+    function field(key, label, unit, apply, parent = element, sliderOptions = null) {
         const row = document.createElement('div'); row.className = 'editor-property-row';
         const caption = document.createElement('label'); caption.textContent = label;
         const input = document.createElement('input'); input.type = 'text'; input.inputMode = 'decimal'; input.placeholder = unit || 'Default';
         input.id = `${prefix}-${key}`; input.dataset.transform = key; caption.htmlFor = input.id;
+        const slider = sliderOptions && document.createElement('input');
+        if (slider) {
+            slider.type = 'range'; slider.className = 'editor-number-slider';
+            slider.min = String(sliderOptions.min); slider.max = String(sliderOptions.max); slider.step = String(sliderOptions.step);
+            slider.setAttribute('aria-label', `${label} slider`);
+            slider.addEventListener('input', () => {
+                input.value = slider.value;
+                input.dispatchEvent(new Event('input', { bubbles: true }));
+            }, { signal });
+            input.addEventListener('input', () => {
+                const numeric = Number.parseFloat(input.value);
+                if (Number.isFinite(numeric) && slider !== document.activeElement) slider.value = String(Math.max(sliderOptions.min, Math.min(sliderOptions.max, numeric)));
+            }, { signal });
+            sliders.set(key, slider);
+        }
         input.addEventListener('input', () => edit(editor, context => apply(input.value.trim(), context)), { signal });
-        row.append(caption, input); parent.append(row); fields.set(key, input);
+        row.append(caption, input); if (slider) row.append(slider); parent.append(row); fields.set(key, input);
     }
     for (const [axis, key] of ['x', 'y'].entries()) field(`move-${key}`, key === 'x' ? 'Move across' : 'Move down', '0px', (raw, {style, effective}) => {
         const move = raw ? /^-?(?:\d*\.)?\d+$/.test(raw) ? raw + 'px' : raw : '0px';
         if (!CSS.supports('translate', `calc(0px + ${move}) 0px`)) throw new Error('Enter a distance, for example 12px or 10%.');
         const value = translation(effective); value.axes[axis].move = move; writeTranslation(style, value);
-    });
-    const rotation = document.createElement('div'); rotation.className = 'editor-rotation-preview'; rotation.setAttribute('aria-hidden', 'true');
-    const needle = document.createElement('span'); rotation.append(needle); element.append(rotation);
+    }, element, { min: -300, max: 300, step: 1 });
     field('rotate', 'Rotate (°)', '0°', (raw, {style}) => {
         const value = raw ? /^-?(?:\d*\.)?\d+$/.test(raw) ? raw + 'deg' : raw : '';
         if (value && !CSS.supports('rotate', value)) throw new Error('Enter an angle, for example 45deg.');
         if (value) style.rotate = value; else style.removeProperty('rotate');
-    });
+    }, element, { min: -180, max: 180, step: 1 });
+    const rotation = document.createElement('div'); rotation.className = 'editor-rotation-preview';
+    const needle = document.createElement('button'); needle.type = 'button'; needle.className = 'editor-rotation-handle';
+    needle.setAttribute('aria-label', 'Drag to rotate'); needle.title = 'Drag to rotate';
+    const needleLine = document.createElement('span'); needleLine.className = 'editor-rotation-needle'; needle.append(needleLine);
+    rotation.append(needle); element.append(rotation);
+    const rotateInput = fields.get('rotate');
+    const angleAt = event => {
+        const bounds = rotation.getBoundingClientRect();
+        return Math.round(Math.atan2(event.clientY - bounds.top - bounds.height / 2, event.clientX - bounds.left - bounds.width / 2) * 180 / Math.PI);
+    };
+    const setRotation = angle => {
+        rotateInput.value = String(angle);
+        sliders.get('rotate').value = String(Math.max(-180, Math.min(180, angle)));
+        edit(editor, context => {
+            const value = `${angle}deg`;
+            if (!CSS.supports('rotate', value)) throw new Error('Enter an angle, for example 45deg.');
+            context.style.rotate = value;
+        });
+    };
+    needle.addEventListener('pointerdown', event => {
+        if (event.button !== 0) return;
+        event.preventDefault(); needle.setPointerCapture(event.pointerId); setRotation(angleAt(event));
+    }, { signal });
+    needle.addEventListener('pointermove', event => {
+        if (needle.hasPointerCapture(event.pointerId)) setRotation(angleAt(event));
+    }, { signal });
+    needle.addEventListener('keydown', event => {
+        if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) return;
+        event.preventDefault();
+        setRotation((Number(rotateInput.value) || 0) + (['ArrowRight', 'ArrowUp'].includes(event.key) ? 1 : -1) * (event.shiftKey ? 10 : 1));
+    }, { signal });
     let linked = true;
     const link = button('Link scale X and Y', 'link', signal, () => { linked = !linked; link.setAttribute('aria-pressed', String(linked)); });
     link.className = 'editor-transform-link'; link.setAttribute('aria-pressed', 'true'); element.append(link);
@@ -196,7 +240,7 @@ export function transformControl(editor, signal, prefix) {
         values[1] ||= values[0];
         if (linked) { values[0] = value; values[1] = value; } else values[axis] = value;
         style.scale = values.join(' ');
-    });
+    }, element, { min: 0, max: 300, step: 1 });
     const origin = document.createElement('fieldset'); origin.className = 'editor-transform-origin';
     const legend = document.createElement('legend'); legend.textContent = 'Rotate around';
     const grid = document.createElement('div'); grid.className = 'editor-origin-grid'; grid.setAttribute('role', 'group'); grid.setAttribute('aria-label', 'Rotation center');
@@ -218,12 +262,17 @@ export function transformControl(editor, signal, prefix) {
         const transform = effective.transform === 'none' ? '' : effective.transform || '';
         const pattern = new RegExp(`skew${key}\\([^)]*\\)`, 'g');
         style.transform = `${transform.replace(pattern, '').trim()} skew${key}(${angle})`.trim();
-    }, advanced);
+    }, advanced, { min: -90, max: 90, step: 1 });
     const reset = button('Reset adjustments', 'arrow-rotate-left', signal, () => edit(editor, ({style, effective}) => {
         const value = translation(effective); value.axes.forEach(axis => { axis.move = '0px'; }); writeTranslation(style, value);
         for (const property of ['rotate', 'scale', 'transform-origin', 'transform']) style.removeProperty(property);
     })); reset.className = 'editor-transform-reset'; reset.append(' Reset adjustments'); element.append(reset);
-    const display = (key, value, force) => { const input = fields.get(key); if (force || input !== document.activeElement) input.value = value; };
+    const display = (key, value, force) => {
+        const input = fields.get(key);
+        if (force || input !== document.activeElement) input.value = value;
+        const slider = sliders.get(key), numeric = Number.parseFloat(value);
+        if (slider && (force || slider !== document.activeElement) && Number.isFinite(numeric)) slider.value = String(Math.max(Number(slider.min), Math.min(Number(slider.max), numeric)));
+    };
     return { element, update(style, force) {
         if (force) { linked = true; link.setAttribute('aria-pressed', 'true'); }
         const { effective, element: node, computed } = environment(editor), value = translation(effective);
@@ -231,7 +280,7 @@ export function transformControl(editor, signal, prefix) {
             : 'Changes the block’s appearance without moving surrounding elements.';
         value.axes.forEach((axis, index) => display(`move-${index ? 'y' : 'x'}`, axis.move === '0px' ? '' : axis.move, force));
         const rotate = effective.rotate === 'none' ? '' : effective.rotate || '';
-        display('rotate', rotate.replace(/deg$/, ''), force); needle.style.rotate = rotate || '0deg';
+        display('rotate', rotate.replace(/deg$/, ''), force); needleLine.style.rotate = rotate || '0deg';
         const scales = components(effective.scale === 'none' ? '1' : effective.scale || '1');
         for (const [index, key] of ['x', 'y'].entries()) display(`scale-${key}`, String(parseFloat(scales[index] || scales[0]) * ((scales[index] || scales[0]).endsWith('%') ? 1 : 100)), force);
         let originValue = style.transformOrigin;
