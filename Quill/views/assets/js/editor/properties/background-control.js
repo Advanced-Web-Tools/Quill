@@ -1,17 +1,19 @@
 import { commitPaint, setBackgroundPaint } from './paint-control.js';
 import { dimensionControl } from './dimension-control.js';
 
-export function backgroundImageControl(editor, signal) {
+export function backgroundImageControl(editor, signal, property = 'background-image') {
+    const isBackground = property === 'background-image';
+    const defaultValue = isBackground ? 'none' : 'normal';
     const element = document.createElement('div'); element.className = 'editor-background-image';
     const button = document.createElement('button'); button.type = 'button'; button.className = 'button-primary editor-select-image';
     button.innerHTML = '<span>Select image</span><i class="fa-solid fa-image" aria-hidden="true"></i>';
     const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'editor-icon-button';
-    remove.innerHTML = '<i class="fa-solid fa-trash-can" aria-hidden="true"></i>'; remove.setAttribute('aria-label', 'Remove background image');
+    remove.innerHTML = '<i class="fa-solid fa-trash-can" aria-hidden="true"></i>'; remove.setAttribute('aria-label', isBackground ? 'Remove background image' : 'Use original image');
     const dialog = document.createElement('dialog'); dialog.className = 'editor-image-dialog';
-    const title = document.createElement('h2'); title.textContent = 'Background image';
+    const title = document.createElement('h2'); title.textContent = isBackground ? 'Background image' : 'Image for this keyframe';
     const label = document.createElement('label'); label.textContent = 'Image URL';
     const input = document.createElement('input'); input.type = 'url'; input.placeholder = 'https://example.com/image.jpg';
-    input.dataset.style = 'background-image'; label.append(input);
+    input.dataset.style = property; label.append(input);
     const hint = document.createElement('p'); hint.textContent = 'Use an image URL or a path from your site. Changes appear immediately.';
     const close = document.createElement('button'); close.type = 'button'; close.className = 'editor-image-close'; close.setAttribute('aria-label', 'Close image picker');
     close.innerHTML = '<i class="fa-solid fa-xmark" aria-hidden="true"></i>';
@@ -24,7 +26,13 @@ export function backgroundImageControl(editor, signal) {
     dialog.addEventListener('close', () => picker.suspend(), { signal });
     close.addEventListener('click', () => dialog.close(), { signal });
     const apply = value => {
-        commitPaint(editor, (style, computed) => setBackgroundPaint(style, value, computed));
+        if (isBackground) {
+            const paint = value || (editor.editingContext?.type === 'animation' ? defaultValue : '');
+            commitPaint(editor, (style, computed) => setBackgroundPaint(style, paint, computed));
+        } else {
+            try { editor.setStyle(property, value || defaultValue); editor.reportError(null); }
+            catch (error) { editor.reportError(error); }
+        }
     };
     remove.addEventListener('click', () => { input.value = ''; apply(''); }, { signal });
     input.addEventListener('input', () => {
@@ -43,7 +51,7 @@ export function backgroundImageControl(editor, signal) {
         const match = String(value).match(/^url\(["']?(.*?)["']?\)$/);
         if (force || document.activeElement !== input) input.value = match ? match[1] : '';
         picker.update(match ? match[1] : '', force);
-        remove.hidden = !value || value === 'none';
+        remove.hidden = !value || value === defaultValue;
         button.querySelector('span').textContent = remove.hidden ? 'Select image' : 'Change image';
     } };
 }

@@ -76,6 +76,16 @@
         inherited(contexts) {
             return Object.fromEntries(['families','weights','italics'].map(key => [key,[...new Set(contexts.flatMap(context => context[key]))]]));
         }
+        animationStylesheets(tracks, baseline) {
+            const read = property => [baseline.getPropertyValue(property), ...(tracks[property] || []).map(frame => frame.value)];
+            const properties = ['font-family', 'font-weight', 'font-style'];
+            if (!properties.some(property => Object.hasOwn(tracks, property))) return [];
+            const families = new Set(read('font-family').flatMap(value => this.families(value)));
+            const weights = new Set(read('font-weight').map(value => Number(value) || (value === 'bold' ? 700 : 400)));
+            const italics = new Set(read('font-style').map(value => /^(italic|oblique)/.test(value) ? 1 : 0));
+            return [...families].map(family => this.url(family, [...weights].flatMap(weight =>
+                [...italics].map(italic => this.variant(this.byName.get(family), weight, italic)))));
+        }
         stylesheets(doc) {
             const requests = new Map();
             const visit = (blocks, parent) => blocks.forEach(block => {

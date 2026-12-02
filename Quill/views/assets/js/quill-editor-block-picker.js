@@ -46,6 +46,7 @@
             this.componentsOnly = componentsOnly;
             this.panel.querySelector('h2').textContent = componentsOnly ? 'Components' : 'Add block';
             this.render();
+            if (componentsOnly && target === null) target = this.insertionTarget;
             if (target === null && this.editor.isReadOnly()) {
                 const parts = this.editor.selectedPath.split('.'), index = Number(parts.pop());
                 target = { sectionIndex: Number(parts[0]), parentPath: parts.length > 1 ? parts.join('.') : null, index: index + 1 };

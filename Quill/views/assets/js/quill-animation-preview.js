@@ -1,6 +1,9 @@
 /* A frozen rendering snapshot, including ancestor dimensions, inheritance and pseudo content. */
 (() => {
     'use strict';
+    const inheritedTypography = new Set(['color', 'font-family', 'font-size', 'font-style', 'font-weight',
+        'line-height', 'letter-spacing', 'word-spacing', 'text-align', 'text-indent', 'text-transform',
+        'text-shadow', 'white-space', 'word-break']);
     class QuillAnimationPreview {
         #frame; #host; #source; #nodes = 0;
         element = null;
@@ -20,13 +23,21 @@
                 const copy = doc.createElement('link'); copy.rel = 'stylesheet'; copy.href = link.href; doc.head.append(copy);
             }
             const pseudos = doc.createElement('style'); doc.head.append(pseudos);
-            const snapshot = (node, deep = false) => {
+            const snapshot = (node, deep = false, inherited = null) => {
                 if (node.nodeType === Node.TEXT_NODE) return doc.createTextNode(node.textContent);
                 if (node.nodeType !== Node.ELEMENT_NODE || node.matches('script,iframe,object,embed,link,style,[data-quill-toolbar],[data-quill-resizer],[data-quill-inserter],[data-quill-component-outline]')) return doc.createTextNode('');
                 if (++this.#nodes > 3000) throw new Error('Choose a smaller subtree for the animation preview (up to 3000 elements).');
                 const copy = doc.importNode(node.cloneNode(false), false), computed = original.defaultView.getComputedStyle(node);
                 for (const attribute of [...copy.attributes]) if (/^on/i.test(attribute.name) || /^(?:data-quill-|contenteditable|autofocus|srcdoc)/.test(attribute.name)) copy.removeAttribute(attribute.name);
-                for (const property of computed) copy.style.setProperty(property, computed.getPropertyValue(property));
+                for (const property of computed) {
+                    const value = computed.getPropertyValue(property);
+                    if (inheritedTypography.has(property) && inherited?.getPropertyValue(property) === value && !node.style?.getPropertyValue(property)) continue;
+                    if (property === '-webkit-text-fill-color' && !node.style?.getPropertyValue(property)) {
+                        if (inherited?.getPropertyValue(property) === value) continue;
+                        if (value === computed.color) { copy.style.setProperty(property, 'currentcolor'); continue; }
+                    }
+                    copy.style.setProperty(property, value);
+                }
                 copy.style.setProperty('animation', 'none', 'important'); copy.style.setProperty('transition', 'none', 'important');
                 // Editor selection outlines are not authored appearance.
                 if (node.hasAttribute('data-quill-editor-selected')) { copy.style.removeProperty('outline'); copy.style.outline = 'none'; }
@@ -40,7 +51,7 @@
                     pseudos.sheet.insertRule(`.${marker}${pseudo}{${declaration.cssText}}`);
                 }
                 if (node instanceof original.defaultView.HTMLInputElement) { copy.value = node.value; copy.checked = node.checked; }
-                if (deep) node.childNodes.forEach(child => copy.append(snapshot(child, true)));
+                if (deep) node.childNodes.forEach(child => copy.append(snapshot(child, true, computed)));
                 return copy;
             };
             const ancestors = []; for (let node = source.parentElement; node && node !== original.documentElement; node = node.parentElement) ancestors.unshift(node);
@@ -55,7 +66,16 @@
                 }
                 const shell = snapshot(ancestor); parent.append(shell); parent = shell;
             }
-            this.element = snapshot(source, true); parent.append(this.element);
+            const siblings = source.parentElement?.children || [];
+            const targetNodes = source.querySelectorAll('*').length + 1;
+            for (const sibling of siblings) {
+                if (sibling === source) {
+                    this.element = snapshot(source, true);
+                    parent.append(this.element);
+                } else if (this.#nodes < 3000 - (this.element ? 0 : targetNodes)) {
+                    parent.append(snapshot(sibling));
+                }
+            }
             this.element.style.flex = 'none';
             if (source.hasAttribute('data-quill-component')) {
                 this.element.style.display = 'flow-root'; this.element.style.width = 'max-content'; this.element.style.height = 'max-content';
@@ -67,7 +87,8 @@
             const scale = Math.min(1, original.defaultView.innerWidth / Math.max(1, diagonal * 3), original.defaultView.innerHeight / Math.max(1, diagonal * 3));
             space.style.transform = `translate(${original.defaultView.innerWidth / 2 - (bounds.left+bounds.width/2)*scale}px, ${original.defaultView.innerHeight / 2 - (bounds.top+bounds.height/2)*scale}px) scale(${scale})`;
             this.fit();
-            this.observer = new ResizeObserver(() => this.fit()); this.observer.observe(this.#host);
+            this.observer = new ResizeObserver(() => this.fit());
+            this.observer.observe(this.#host); this.observer.observe(this.element);
             return this.element;
         }
         fit() {
