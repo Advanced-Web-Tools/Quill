@@ -73,12 +73,13 @@
             this.fonts.stylesheets(doc).forEach(url => assets.styles.add(url));
             return { styles: [...assets.styles], scripts: [...assets.scripts] };
         }
-        getBlock(path) { return quillBlock(this.state.getBlock(path)); }
+        getBlock(path, options) { return quillBlock(this.state.getBlock(path, options)); }
+        hasRenderer(block) { return this.#renderers.has(block._quill?.definition_key); }
         getSelectedBlock() { return this.selectedPath === null ? null : this.getBlock(this.selectedPath); }
         select(path) { this.state.select(path); }
         updateBlock(changes, path = this.selectedPath) {
             if (path === null) throw new Error('Select a block first.');
-            const current = this.state.getBlock(path);
+            const current = this.state.getBlock(path, { includeChildren: false });
             const patch = { ...changes };
             const metadata = { ...(current._quill || {}) };
             for (const key of ['definition_key', 'styles', 'bindings', 'custom_settings', 'editor', 'animations']) {
@@ -89,7 +90,7 @@
             this.state.updateBlock(path, patch);
         }
         setAttribute(name, value, path = this.selectedPath) {
-            const attributes = this.getBlock(path).attributes;
+            const attributes = this.state.getBlock(path, { includeChildren: false }).attributes;
             if (value === null || value === undefined) delete attributes[name]; else Object.defineProperty(attributes, name, { value, enumerable: true, configurable: true, writable: true });
             this.updateBlock({ attributes }, path);
         }
@@ -106,7 +107,7 @@
             this.canvas.setStyleState(state === 'default' ? null : state);
             this.dispatchEvent(new Event('stylestatechange'));
         }
-        get breakpoints() { return this.getDocument().settings?.breakpoints || { tablet: 1024, mobile: 767 }; }
+        get breakpoints() { return this.state.getBreakpoints(); }
         setStyleViewport(viewport) {
             if (!['all', 'desktop', 'tablet', 'mobile'].includes(viewport)) throw new Error('Invalid style viewport.');
             this.palette.close();
@@ -114,7 +115,7 @@
             this.dispatchEvent(new Event('styleviewportchange'));
         }
         getStyleDeclarations(path = this.selectedPath) {
-            const block = this.getBlock(path);
+            const block = this.getBlock(path, { includeChildren: false });
             const style = document.createElement('div').style;
             const group = this.styleScope;
             for (const [property, value] of Object.entries(block.styles?.[group] || {})) style.cssText += `${property}:${value};`;
@@ -122,7 +123,7 @@
             return style;
         }
         setStyleDeclarations(cssText, path = this.selectedPath) {
-            const block = this.getBlock(path);
+            const block = this.getBlock(path, { includeChildren: false });
             const responsive = Object.entries(block.styles || {}).some(([group, values]) => group !== 'base' && Object.keys(values).length);
             if (this.styleScope === 'base' && !responsive && (block.attributes.style || !Object.keys(block.styles?.base || {}).length)) { this.setAttribute('style', cssText || null, path); return; }
             const style = document.createElement('div').style; style.cssText = cssText || '';
@@ -135,12 +136,12 @@
             base.cssText += ';' + (attributes.style || '');
             styles.base = toMap(base); delete attributes.style;
             styles[this.styleScope] = toMap(style);
-            const raw = this.state.getBlock(path);
+            const raw = this.state.getBlock(path, { includeChildren: false });
             this.state.updateBlock(path, { attributes, _quill: { ...raw._quill, styles } }, 'properties', { breakpoints: this.breakpoints });
         }
         setStyle(property, value, path = this.selectedPath) {
             if (!/^--[A-Za-z0-9_-]+$/.test(property) && value && !CSS.supports(property, value)) throw new Error(`Invalid ${property}: ${value}`);
-            const block = this.getBlock(path);
+            const block = this.getBlock(path, { includeChildren: false });
             if (this.styleScope !== 'base' || Object.entries(block.styles || {}).some(([group, values]) => group !== 'base' && Object.keys(values).length) || (!block.attributes.style && Object.keys(block.styles?.base || {}).length)) {
                 const declarations = this.getStyleDeclarations(path);
                 if (value) declarations.setProperty(property, value); else declarations.removeProperty(property);

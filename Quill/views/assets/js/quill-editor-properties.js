@@ -10,7 +10,7 @@
         #categories = new Map();
         #mounted = new Map();
         #ticket = 0;
-        #textRefresh = null;
+        #deferredRefresh = null;
         #activeCategory = null;
         #selectionPath = null;
         #subscriptions = [];
@@ -61,9 +61,10 @@
             }, { signal: this.#abort.signal });
             const refresh = () => this.refresh();
             const update = event => {
-                if (event.detail?.source !== 'canvas' || !event.detail.contentOnly) return refresh();
-                clearTimeout(this.#textRefresh);
-                this.#textRefresh = setTimeout(refresh, 150);
+                const { source, contentOnly, previousStyle } = event.detail || {};
+                if (!previousStyle && (source !== 'canvas' || !contentOnly)) return refresh();
+                clearTimeout(this.#deferredRefresh);
+                this.#deferredRefresh = setTimeout(refresh, 150);
             };
             this.#subscriptions.push(editor.on('change', update), editor.on('selectionchange', refresh), editor.on('canvasrendered', refresh), editor.on('styleviewportchange', refresh), editor.on('stylestatechange', refresh));
             editor.properties.addEventListener('change', refresh);
@@ -72,8 +73,8 @@
         }
 
         async refresh() {
-            clearTimeout(this.#textRefresh);
-            this.#textRefresh = null;
+            clearTimeout(this.#deferredRefresh);
+            this.#deferredRefresh = null;
             const ticket = ++this.#ticket;
             const block = this.#editor.getSelectedBlock();
             if (this.#scopeControls) {
@@ -249,7 +250,7 @@
             item.container.remove();
         }
         destroy() {
-            clearTimeout(this.#textRefresh);
+            clearTimeout(this.#deferredRefresh);
             this.#ticket++;
             this.#abort.abort();
             this.#subscriptions.splice(0).forEach(unsubscribe => unsubscribe());

@@ -52,7 +52,7 @@
                 if (!installed.has(doc)) { installed.add(doc); doc.addEventListener('keydown', escape); }
             });
             document.getElementById('editor-actions-new').addEventListener('click', () => this.open());
-            editor.on('change', () => this.#renderList()); this.#renderList();
+            editor.on('change', event => { if (!event.detail?.previousStyle) this.#renderList(); }); this.#renderList();
         }
         get actions() { return this.#editor.getDocument().settings?.actions || []; }
         open(id = null, bindPath = null, duplicate = false) {

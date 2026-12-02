@@ -163,11 +163,32 @@
         }
         let canvasRenderQueue = Promise.resolve();
         function renderCanvas(event) {
-            if (event?.detail?.source === 'canvas') return;
+            const { source, path, previousStyle, previousAttributes, previousStyles } = event?.detail || {};
+            if (source === 'canvas') return;
+            const presentationBlock = (previousStyle || previousAttributes) && state.getBlock(path, { includeChildren: false });
             // Keep full renders and local patches ordered, reading the latest state at execution.
             canvasRenderQueue = canvasRenderQueue.then(async () => {
+                if (presentationBlock && !editor.hasRenderer(presentationBlock)) {
+                    const before = previousStyle || { ...presentationBlock, attributes: previousAttributes };
+                    const fontChanged = editor.fonts.styleSignature(before) !== editor.fonts.styleSignature(presentationBlock);
+                    const iconChanged = before.attributes['data-quill-icon'] !== presentationBlock.attributes['data-quill-icon'] && !previousStyle;
+                    const assets = fontChanged || iconChanged ? editor.getPreviewAssets() : null;
+                    if (previousStyle && canvas.updateStyle(path, presentationBlock, assets)) return;
+                    if (previousAttributes && canvas.updateAttributes(path, previousAttributes, presentationBlock, assets)) {
+                        editor.dispatchEvent(new Event('canvasrendered'));
+                        return;
+                    }
+                }
+                if (source === 'page-settings') {
+                    const settings = state.getSettings();
+                    const before = { styles: { base: previousStyles || {} } }, after = { styles: { base: settings.styles || {} } };
+                    const assets = editor.fonts.styleSignature(before) !== editor.fonts.styleSignature(after) ? editor.getPreviewAssets() : null;
+                    if (canvas.updatePageSettings(bootstrap.css, settings, assets)) {
+                        editor.dispatchEvent(new Event('canvasrendered'));
+                        return;
+                    }
+                }
                 const document = state.getDocument(), assets = editor.getPreviewAssets(document);
-                const path = event?.detail?.path;
                 const updated = path && await canvas.updateBlock(document, bootstrap.css, assets, state.selectedPath, path);
                 if (!updated) await canvas.render(document, bootstrap.css, assets, state.selectedPath, path ?? null);
                 canvas.select(state.selectedPath);
@@ -176,10 +197,10 @@
             return canvasRenderQueue;
         }
         state.addEventListener('change', event => {
-            const { source, contentOnly } = event.detail || {};
+            const { source, contentOnly, previousStyle, previousAttributes } = event.detail || {};
             if (!['animations', 'animationbindings'].includes(source)) {
                 renderCanvas(event);
-                if (source !== 'canvas' || !contentOnly) updateSelection();
+                if (!previousStyle && !previousAttributes && source !== 'page-settings' && (source !== 'canvas' || !contentOnly)) updateSelection();
             }
             get('editor-state-status').textContent = state.dirty ? 'Session changes · not saved' : 'Document loaded';
         });

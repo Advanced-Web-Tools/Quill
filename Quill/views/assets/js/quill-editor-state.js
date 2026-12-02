@@ -3,6 +3,12 @@
 
     const copy = value => JSON.parse(JSON.stringify(value));
     const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+    const defaultBreakpoints = { tablet: 1024, mobile: 767 };
+    const sameExcept = (left, right, key) => {
+        const { [key]: leftValue, ...leftRest } = left;
+        const { [key]: rightValue, ...rightRest } = right;
+        return JSON.stringify(leftRest) === JSON.stringify(rightRest);
+    };
     const voidTags = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
 
     function validateBlock(block, path, depth = 0, recursive = true) {
@@ -151,7 +157,7 @@
         #componentPreviews = new Map();
         #editorType;
         #sourceBound;
-        #canUpdateContent = false;
+        #canValidateBlockLocally = false;
         #isolatedSession = null;
 
         constructor(document, { type = 'page', sourceBound = false } = {}) {
@@ -161,7 +167,7 @@
             this.#document = copy(document);
             if (!this.#sourceBound) {
                 this.#document.sections.forEach(section => historyIdentities(section.blocks));
-                this.#canUpdateContent = true;
+                this.#canValidateBlockLocally = true;
             }
         }
 
@@ -313,7 +319,7 @@
             if (this.#isolatedSession) return;
             for (const { info, document } of entries) this.#componentPreviews.set(info.id, { info: copy(info), document: copy(document) });
             if (this.#hydrateComponents(this.#document)) {
-                this.#canUpdateContent = false;
+                this.#canValidateBlockLocally = false;
                 this.dispatchEvent(new Event('componentrefresh'));
             }
         }
@@ -335,7 +341,12 @@
         get dirty() { return this.#dirty; }
         get revision() { return this.#revision; }
         getDocument() { return copy(this.#document); }
-        getBlock(path) { return copy(findBlock(this.#document, path)); }
+        getBlock(path, { includeChildren = true } = {}) {
+            const block = findBlock(this.#document, path);
+            return copy(includeChildren ? block : { ...block, children: [] });
+        }
+        getBreakpoints() { return copy(this.#document.settings?.breakpoints || defaultBreakpoints); }
+        getSettings() { return copy(this.#document.settings || {}); }
 
         select(path) {
             this.assertAvailable();
@@ -350,8 +361,30 @@
             const contentOnly = !settings && changes.content !== undefined
                 && Object.keys(changes).every(key => key === 'content' || key === 'children')
                 && (changes.children === undefined || JSON.stringify(changes.children) === JSON.stringify(current.children));
+            const changesPresentation = source === 'properties' && Object.keys(changes).every(key => key === 'attributes' || key === '_quill');
+            const styleOnly = changesPresentation && (changes.attributes !== undefined || changes._quill !== undefined)
+                && !Object.keys(current.attributes).some(name => name !== 'style' && name.toLowerCase() === 'style')
+                && (changes.attributes === undefined || (isObject(changes.attributes) && sameExcept(current.attributes, changes.attributes, 'style')))
+                && (changes._quill === undefined || (isObject(changes._quill) && sameExcept(current._quill || {}, changes._quill, 'styles')))
+                && (!settings || (Object.keys(settings).length === 1 && JSON.stringify(settings.breakpoints) === JSON.stringify(this.getBreakpoints())));
+            const previousStyle = styleOnly ? copy({ attributes: { style: current.attributes.style }, _quill: { styles: current._quill?.styles } }) : null;
+            const previousAttributes = !styleOnly && changesPresentation && !settings && isObject(changes.attributes)
+                && (changes._quill === undefined || JSON.stringify(changes._quill) === JSON.stringify(current._quill || {}))
+                ? copy(current.attributes) : null;
+            if (styleOnly && this.#canValidateBlockLocally && !this.#document.settings?.animation_bindings?.length) {
+                const attributes = changes.attributes === undefined ? current.attributes : copy(changes.attributes);
+                const metadata = changes._quill === undefined ? current._quill : copy(changes._quill);
+                const nextSettings = settings ? { ...this.#document.settings, ...copy(settings) } : this.#document.settings;
+                if (JSON.stringify([attributes, metadata, nextSettings]) === JSON.stringify([current.attributes, current._quill, this.#document.settings])) return;
+                validateBlock({ ...current, attributes, _quill: metadata }, path, 0, false);
+                current.attributes = attributes;
+                if (metadata !== undefined) current._quill = metadata;
+                if (settings) this.#document.settings = nextSettings;
+                this.#blockChanged(source, path, contentOnly, previousStyle);
+                return;
+            }
             // Plain text leaves child paths and identities intact.
-            if (source === 'canvas' && contentOnly && this.#canUpdateContent && !this.#document.settings?.animation_bindings?.length) {
+            if (source === 'canvas' && contentOnly && this.#canValidateBlockLocally && !this.#document.settings?.animation_bindings?.length) {
                 if (changes.content === current.content) return;
                 validateBlock({ ...current, content: changes.content }, path, 0, false);
                 current.content = changes.content;
@@ -404,27 +437,28 @@
             // Validate the complete candidate before committing so an invalid edit leaves state intact.
             remapAnimations(candidate, animationReferences);
             this.#validateDocument(candidate);
-            this.#canUpdateContent = true;
+            this.#canValidateBlockLocally = true;
             if (JSON.stringify(candidate) === JSON.stringify(this.#document)) return;
             this.#document = candidate;
-            this.#blockChanged(source, path, contentOnly);
+            this.#blockChanged(source, path, contentOnly, previousStyle, previousAttributes);
         }
 
-        #blockChanged(source, path, contentOnly) {
+        #blockChanged(source, path, contentOnly, previousStyle = null, previousAttributes = null) {
             this.#dirty = true;
             this.#revision++;
-            this.dispatchEvent(new CustomEvent('change', { detail: { source, path, contentOnly } }));
+            this.dispatchEvent(new CustomEvent('change', { detail: { source, path, contentOnly, previousStyle, previousAttributes } }));
         }
 
         updateSettings(changes) {
             this.assertAvailable();
             if (!isObject(changes)) throw new Error('Invalid page settings.');
+            const previousStyles = copy(this.#document.settings?.styles || {});
             const candidate = copy(this.#document);
             candidate.settings = { ...(candidate.settings || {}), ...copy(changes) };
             this.#validateDocument(candidate);
             if (JSON.stringify(candidate) === JSON.stringify(this.#document)) return;
             this.#document = candidate; this.#dirty = true; this.#revision++;
-            this.dispatchEvent(new CustomEvent('change', { detail: { source: 'page-settings' } }));
+            this.dispatchEvent(new CustomEvent('change', { detail: { source: 'page-settings', previousStyles } }));
         }
 
         updateActions(actions, patches = [], removeId = null) {
@@ -604,7 +638,7 @@
             if (selectedPath !== null) findBlock(document, selectedPath);
             this.#document = copy(document);
             this.#hydrateComponents(this.#document);
-            this.#canUpdateContent = false;
+            this.#canValidateBlockLocally = false;
             this.#selectedPath = componentRoot(this.#document, selectedPath) || selectedPath;
             this.#dirty = true;
             this.#revision++;

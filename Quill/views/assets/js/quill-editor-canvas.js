@@ -3,6 +3,10 @@
 
     const blockedTags = new Set(['script', 'style', 'iframe', 'object', 'embed', 'base', 'meta', 'link', 'html', 'head', 'body']);
     const styleStates = ['hover', 'focus', 'focus-visible', 'active', 'disabled', 'checked'];
+    const styleGroups = ['base', 'desktop', 'tablet', 'mobile', ...styleStates,
+        ...['desktop', 'tablet', 'mobile'].flatMap(viewport => styleStates.map(state => `${viewport}:${state}`))];
+    const defaultBreakpoints = { tablet: 1024, mobile: 767 };
+    const previewContext = (css, settings) => JSON.stringify([css, { ...settings, breakpoints: settings?.breakpoints || defaultBreakpoints }]);
     const urlAttributes = new Set(['href', 'src', 'action', 'formaction', 'poster', 'xlink:href', 'background']);
     const containerTags = new Set(['div', 'section', 'article', 'aside', 'main', 'header', 'footer', 'nav', 'form']);
 
@@ -12,6 +16,18 @@
         if (/^https?:/i.test(text)) return true;
         if (attribute === 'href' && /^(mailto|tel):/i.test(text)) return true;
         return tag === 'img' && attribute === 'src' && /^data:image\/(png|jpeg|gif|webp|avif);base64,/i.test(text);
+    }
+
+    function previewAttributes(attributes, tag) {
+        const result = new Map();
+        for (const [name, value] of Object.entries(attributes)) {
+            const attribute = name.toLowerCase();
+            if (attribute.startsWith('on') || ['srcdoc', 'srcset', 'autofocus', 'is', 'draggable', 'data-quill-editor-node', 'data-quill-editor-selected'].includes(attribute)
+                || value === false || value === null) continue;
+            if (urlAttributes.has(attribute) && !safeUrl(value, attribute, tag)) continue;
+            result.set(attribute, value === true ? '' : String(value));
+        }
+        return result;
     }
 
     class QuillEditorCanvas {
@@ -25,6 +41,12 @@
         #cleanups = new Map();
         #baseRules = new Map();
         #baseStyles = null;
+        #baseRuleGroups = new Map();
+        #elementBreakpoints = new WeakMap();
+        #assetLinks = new Map();
+        #assetEnd = null;
+        #previewAssets = null;
+        #styleFrame = null;
         #renderContext = null;
         #styleState = null;
         setStyleState(state) {
@@ -35,7 +57,7 @@
                 body.ownerDocument.dispatchEvent(new Event('quillresize'));
             }
         }
-        #breakpoints = { tablet: 1024, mobile: 767 };
+        #breakpoints = defaultBreakpoints;
         #onMove = null;
         #dragHandle = null;
         #selectedElement = null;
@@ -113,7 +135,7 @@
                 if (element.hasAttribute('data-quill-editor-node')) element.dataset.quillEditorNode = remap(element.dataset.quillEditorNode);
             }
             this.#baseRules = new Map([...this.#baseRules].map(([path, rules]) => [remap(path), rules.map(rule => rule.replace(/(\[data-quill-editor-node=")([0-9.]+)("\])/g, (_, start, value, end) => start + remap(value) + end))]));
-            if (this.#baseStyles) this.#baseStyles.textContent = [...this.#baseRules.values()].flat().join('\n');
+            if (this.#baseStyles) this.#writeBaseStyles();
             this.#cleanups = new Map([...this.#cleanups].map(([path, cleanup]) => [remap(path), cleanup]));
         }
 
@@ -421,20 +443,16 @@
             if (mainDrop && this.#mainSection !== null) mainDrop.textContent = `Drop into ${documentState.sections[Number(this.#mainSection)].name}`;
             this.#cleanups.forEach(cleanup => cleanup()); this.#cleanups.clear();
             document.head.querySelectorAll('style, link').forEach(element => element.remove());
-            for (const asset of assets.styles || []) {
-                if (typeof asset !== 'string' || !safeUrl(asset, 'href', 'link')) continue;
-                const link = document.createElement('link');
-                link.rel = 'stylesheet';
-                link.href = asset;
-                document.head.append(link);
-            }
+            this.#assetLinks.clear();
             // Reuse only editor tokens; document styles and native color-scheme stay independent.
-            const designTokens = this.#frame.ownerDocument.getElementById('editor-design-tokens');
-            if (designTokens) document.head.append(designTokens.cloneNode(true));
+            const designTokens = this.#frame.ownerDocument.getElementById('editor-design-tokens')?.cloneNode(true);
+            if (designTokens) document.head.append(designTokens);
             document.documentElement.dataset.editorTheme = this.#frame.ownerDocument.documentElement.dataset.editorTheme || 'system';
             const scopedStyles = document.createElement('style');
             scopedStyles.textContent = css;
             document.head.append(scopedStyles);
+            this.#assetEnd = designTokens || scopedStyles;
+            this.#syncAssets(assets);
             // Base declarations come from current state; keep existing responsive rules and their order.
             const sheet = scopedStyles.sheet;
             const clearGeneratedRules = rules => {
@@ -478,36 +496,29 @@
             this.#nodes.clear();
             this.#paths = new WeakMap();
             this.#baseRules.clear();
-            this.#breakpoints = documentState.settings?.breakpoints || { tablet: 1024, mobile: 767 };
+            this.#breakpoints = documentState.settings?.breakpoints || defaultBreakpoints;
             const fragment = document.createDocumentFragment();
             documentState.sections.forEach((section, sectionIndex) => {
                 section.blocks.forEach((block, index) => fragment.append(this.#createBlock(block, `${sectionIndex}.${index}`, document)));
             });
-            const baseStyles = document.createElement('style');
-            baseStyles.textContent = [...this.#baseRules.values()].flat().join('\n');
-            this.#baseStyles = baseStyles;
-            document.head.append(baseStyles);
-            document.body.style.cssText = '';
-            for (const [property, value] of Object.entries(documentState.settings?.styles || {})) document.body.style.setProperty(property, value);
+            this.#baseStyles = document.createElement('style');
+            document.head.append(this.#baseStyles);
+            this.#writeBaseStyles();
+            this.#setBodyStyles(documentState.settings?.styles);
             document.body.replaceChildren(fragment);
             this.setStyleState(this.#styleState);
             this.#componentObserver = new ResizeObserver(() => { this.#positionComponents(); document.dispatchEvent(new Event('quillresize')); });
-            for (const [path] of this.#components) {
-                const outline = document.createElement('div'); outline.dataset.quillComponentOutline = path; outline.draggable = true;
-                this.#paths.set(outline, path); document.body.append(outline); this.#components.set(path, outline);
-                const observe = node => { this.#componentObserver.observe(node); [...node.children].forEach(observe); };
-                observe(this.getElement(path));
-            }
+            for (const [path] of this.#components) this.#mountComponentOutline(path);
             restoreScroll();
             this.select(selectedPath, { refresh: true });
-            this.#renderContext = JSON.stringify([css, assets, documentState.settings || {}]);
+            this.#renderContext = previewContext(css, documentState.settings);
         }
 
         async updateBlock(documentState, css, assets, selectedPath, path) {
             await this.#ready;
             const current = this.getElement(path);
             if (!current?.isConnected || !this.#baseStyles?.isConnected || this.#cancelResize
-                || this.#renderContext !== JSON.stringify([css, assets, documentState.settings || {}])) return false;
+                || this.#renderContext !== previewContext(css, documentState.settings)) return false;
             const indices = path.split('.').map(Number);
             let blocks = documentState.sections[indices.shift()]?.blocks;
             let block, breakpoints = this.#breakpoints;
@@ -516,20 +527,161 @@
                 breakpoints = block._quill?.editor?.styleBreakpoints || breakpoints;
                 blocks = block.children;
             }
-            const hasComponent = node => !!node._quill?.component || node.children.some(hasComponent);
-            if (!block || hasComponent(block) || current.querySelector('[data-quill-component]')) return false;
+            if (!block) return false;
             const restoreScroll = this.#captureScroll(true);
             const within = key => key === path || key.startsWith(path + '.');
+            for (const [key, outline] of this.#components) {
+                if (!within(key)) continue;
+                this.#observeComponent(this.getElement(key), false);
+                outline?.remove();
+                this.#components.delete(key);
+            }
             for (const [key, cleanup] of this.#cleanups) if (within(key)) { cleanup(); this.#cleanups.delete(key); }
             for (const key of this.#nodes.keys()) if (within(key)) this.#nodes.delete(key);
             for (const key of this.#baseRules.keys()) if (within(key)) this.#baseRules.delete(key);
             const document = current.ownerDocument;
             current.replaceWith(this.#createBlock(block, path, document, null, breakpoints));
-            this.#baseStyles.textContent = [...this.#baseRules.values()].flat().join('\n');
+            for (const [key, outline] of this.#components) if (!outline && within(key)) this.#mountComponentOutline(key);
+            this.#writeBaseStyles();
+            if (JSON.stringify(this.#previewAssets) !== JSON.stringify(assets)) this.#syncAssets(assets);
             restoreScroll();
             this.select(selectedPath, { refresh: true });
             document.dispatchEvent(new Event('quillresize'));
             return true;
+        }
+
+        #observeComponent(element, observe) {
+            if (observe) this.#componentObserver.observe(element);
+            else this.#componentObserver.unobserve(element);
+            for (const child of element.children) this.#observeComponent(child, observe);
+        }
+
+        #mountComponentOutline(path) {
+            const element = this.getElement(path);
+            const outline = element.ownerDocument.createElement('div');
+            outline.dataset.quillComponentOutline = path;
+            outline.draggable = true;
+            this.#paths.set(outline, path);
+            element.ownerDocument.body.append(outline);
+            this.#components.set(path, outline);
+            this.#observeComponent(element, true);
+        }
+
+        #setBodyStyles(styles = {}) {
+            const body = this.#frame.contentDocument.body;
+            const declarations = body.ownerDocument.createElement('div').style;
+            for (const [property, value] of Object.entries(styles)) declarations.setProperty(property, value);
+            if (body.style.cssText !== declarations.cssText) body.style.cssText = declarations.cssText;
+        }
+
+        updatePageSettings(css, settings, assets = null) {
+            if (!this.#baseStyles?.isConnected || JSON.stringify(settings.breakpoints || defaultBreakpoints) !== JSON.stringify(this.#breakpoints)) return false;
+            this.#setBodyStyles(settings.styles);
+            if (assets) this.#syncAssets(assets);
+            this.#renderContext = previewContext(css, settings);
+            this.#scheduleStyleLayout();
+            return true;
+        }
+
+        #syncAssets(assets) {
+            const wanted = [...new Set(assets.styles || [])].filter(asset => typeof asset === 'string' && safeUrl(asset, 'href', 'link'));
+            const urls = new Set(wanted);
+            for (const [url, link] of this.#assetLinks) {
+                if (urls.has(url)) continue;
+                link.remove();
+                this.#assetLinks.delete(url);
+            }
+            let next = this.#assetEnd;
+            for (const url of wanted.reverse()) {
+                let link = this.#assetLinks.get(url);
+                if (!link) {
+                    link = next.ownerDocument.createElement('link');
+                    link.rel = 'stylesheet';
+                    link.href = url;
+                    this.#assetLinks.set(url, link);
+                }
+                if (link.nextSibling !== next) next.before(link);
+                next = link;
+            }
+            this.#previewAssets = assets;
+        }
+
+        #writeBaseStyles() {
+            const entries = [...this.#baseRules];
+            this.#baseStyles.textContent = entries.map(([, rules]) => `@media all {${rules.join('\n')}}`).join('\n');
+            this.#baseRuleGroups = new Map(entries.map(([path], index) => [path, this.#baseStyles.sheet.cssRules[index]]));
+        }
+
+        #styleRules(block, path, document, breakpoints) {
+            const styles = block._quill?.styles;
+            if (!styles || !Object.keys(styles).length) return [];
+            const declarations = document.createElement('div').style;
+            const rules = [];
+            const selector = `[data-quill-editor-node="${path}"]`;
+            for (const group of styleGroups) {
+                declarations.cssText = '';
+                for (const [property, value] of Object.entries(styles[group] || {})) declarations.cssText += `${property}:${value};`;
+                if (!declarations.cssText) continue;
+                const [viewport, state] = group.includes(':') ? group.split(':') : styleStates.includes(group) ? ['base', group] : [group, null];
+                let rule = state
+                    ? `${selector}:${state},body[data-quill-style-state="${state}"] ${selector}[data-quill-editor-selected]{${declarations.cssText}}`
+                    : `${selector}{${declarations.cssText}}`;
+                if (viewport !== 'base') {
+                    const query = viewport === 'desktop' ? `(min-width: ${breakpoints.tablet + 1}px)` : `(max-width: ${breakpoints[viewport]}px)`;
+                    rule = `@media ${query}{${rule}}`;
+                }
+                rules.push(rule);
+            }
+            return rules;
+        }
+
+        updateStyle(path, block, assets = null) {
+            const element = this.getElement(path);
+            const sheet = this.#baseStyles?.sheet;
+            if (!element?.isConnected || !sheet || this.#cancelResize || blockedTags.has(block.descriptor.name.toLowerCase())) return false;
+
+            const rules = this.#styleRules(block, path, element.ownerDocument, this.#elementBreakpoints.get(element));
+            const previous = this.#baseRules.get(path) || [];
+            if (rules.length !== previous.length || rules.some((rule, index) => rule !== previous[index])) {
+                let group = this.#baseRuleGroups.get(path);
+                if (!group) {
+                    group = sheet.cssRules[sheet.insertRule('@media all {}', sheet.cssRules.length)];
+                    this.#baseRuleGroups.set(path, group);
+                }
+                while (group.cssRules.length) group.deleteRule(group.cssRules.length - 1);
+                rules.forEach((rule, index) => group.insertRule(rule, index));
+                if (rules.length) this.#baseRules.set(path, rules); else this.#baseRules.delete(path);
+            }
+            const inline = block.attributes.style;
+            if (inline === undefined || inline === null || inline === false) element.removeAttribute('style');
+            else if (element.getAttribute('style') !== String(inline === true ? '' : inline)) element.setAttribute('style', inline === true ? '' : String(inline));
+            if (assets) this.#syncAssets(assets);
+            this.#scheduleStyleLayout();
+            return true;
+        }
+
+        updateAttributes(path, previous, block, assets = null) {
+            const element = this.getElement(path);
+            const tag = block.descriptor.name.toLowerCase();
+            if (!element?.isConnected || this.#cancelResize || blockedTags.has(tag)) return false;
+            const before = previewAttributes(previous, tag);
+            const after = previewAttributes(block.attributes, tag);
+            for (const name of before.keys()) if (!after.has(name)) element.removeAttribute(name);
+            for (const [name, value] of after) if (before.get(name) !== value) element.setAttribute(name, value);
+            if (assets) this.#syncAssets(assets);
+            this.#scheduleStyleLayout();
+            return true;
+        }
+
+        #scheduleStyleLayout() {
+            if (this.#styleFrame !== null) return;
+            this.#styleFrame = requestAnimationFrame(() => {
+                this.#styleFrame = null;
+                this.#positionHandle();
+                this.#positionResizer();
+                this.#positionComponents();
+                this.#frame.contentDocument.dispatchEvent(new Event('quillstylechange'));
+            });
         }
 
         #captureScroll(preserveBlocks) {
@@ -561,7 +713,6 @@
         }
 
         #createBlock(block, path, document, lockedRoot = null, breakpoints = this.#breakpoints) {
-            const rules = []; this.#baseRules.set(path, rules);
             const shared = block._quill?.component;
             const componentRoot = lockedRoot || (shared ? path : null);
             if (shared?.breakpoints) breakpoints = shared.breakpoints;
@@ -573,28 +724,9 @@
                 element.className = 'quill-preview-placeholder';
                 element.textContent = `<${tag}>`;
             } else {
-                for (const [name, value] of Object.entries(block.attributes)) {
-                    const attribute = name.toLowerCase();
-                    if (attribute.startsWith('on') || ['srcdoc', 'srcset', 'autofocus', 'is', 'data-quill-editor-node', 'data-quill-editor-selected'].includes(attribute)
-                        || value === false || value === null) continue;
-                    if (urlAttributes.has(attribute) && !safeUrl(value, attribute, tag)) continue;
-                    element.setAttribute(name, value === true ? '' : String(value));
-                }
-                for (const group of ['base', 'desktop', 'tablet', 'mobile', ...styleStates, ...['desktop', 'tablet', 'mobile'].flatMap(viewport => styleStates.map(state => `${viewport}:${state}`))]) {
-                    const declarations = document.createElement('div').style;
-                    for (const [property, value] of Object.entries(block._quill?.styles?.[group] || {})) declarations.cssText += `${property}:${value};`;
-                    if (!declarations.cssText) continue;
-                    const selector = `[data-quill-editor-node="${path}"]`;
-                    const [viewport, state] = group.includes(':') ? group.split(':') : styleStates.includes(group) ? ['base', group] : [group, null];
-                    let rule = state
-                        ? `${selector}:${state},body[data-quill-style-state="${state}"] ${selector}[data-quill-editor-selected]{${declarations.cssText}}`
-                        : `${selector}{${declarations.cssText}}`;
-                    if (viewport !== 'base') {
-                        const query = viewport === 'desktop' ? `(min-width: ${breakpoints.tablet + 1}px)` : `(max-width: ${breakpoints[viewport]}px)`;
-                        rule = `@media ${query}{${rule}}`;
-                    }
-                    rules.push(rule);
-                }
+                for (const [name, value] of previewAttributes(block.attributes, tag)) element.setAttribute(name, value);
+                const rules = this.#styleRules(block, path, document, breakpoints);
+                if (rules.length) this.#baseRules.set(path, rules);
                 element.textContent = block.content;
                 block.children.forEach((child, index) => element.append(this.#createBlock(child, `${path}.${index}`, document, componentRoot, breakpoints)));
             }
@@ -607,6 +739,7 @@
             }
             element.draggable = !componentRoot;
             element.setAttribute('data-quill-editor-node', path);
+            this.#elementBreakpoints.set(element, breakpoints);
             this.#paths.set(element, componentRoot || path);
             if (!lockedRoot) this.#nodes.set(path, element);
             const cleanup = !componentRoot && this.#renderHook?.(element, block, path);

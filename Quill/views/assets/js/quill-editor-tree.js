@@ -176,7 +176,8 @@
             registry?.addEventListener('change', refresh, { signal: abort.signal });
             state.addEventListener('componentrefresh', refresh, { signal: abort.signal });
             state.addEventListener('change', event => {
-                const { path, contentOnly, source } = event.detail || {};
+                const { path, contentOnly, source, previousStyle, previousAttributes } = event.detail || {};
+                if (previousStyle) return;
                 const button = buttons.get(path);
                 if (!button) {
                     if (!['animations', 'animationbindings', 'actions', 'page-settings'].includes(source)) refresh();
@@ -184,7 +185,7 @@
                 }
 
                 const block = state.getBlock(path);
-                if (contentOnly) {
+                if (contentOnly || previousAttributes) {
                     button.title = label(block);
                     button.querySelector('.editor-tree-label').textContent = button.title;
                     return;
