@@ -3,6 +3,7 @@
     class QuillEditorBlockToolbar {
         #editor; #frame; #toolbar; #menu; #more; #path = null; #installed = new WeakSet();
         #positionFrame = null;
+        #refreshStyleControls = null;
         constructor(editor) {
             this.#editor = editor; this.#frame = document.getElementById('editor-canvas');
             editor.canvas.setSelectionToolbar((path, handle) => this.#render(path, handle));
@@ -596,12 +597,17 @@
             const focused = path === this.#path && document.activeElement === this.#frame && this.#toolbar?.contains(active) ? active : null;
             if (path !== this.#path || !this.#text?.isConnected) this.#finishText();
             this.#toolbar?.remove(); this.#toolbar = null; this.#menu = null; this.#richControls = null; this.#path = path;
+            this.#refreshStyleControls = null;
             if (path === null) return;
             this.#style(doc);
             if (!this.#installed.has(doc)) {
                 this.#installed.add(doc); this.#installText(doc);
                 doc.addEventListener('scroll', () => this.#schedulePosition(), true);
                 doc.addEventListener('quillresize', () => this.#schedulePosition());
+                doc.addEventListener('quillstylechange', () => {
+                    this.#refreshStyleControls?.();
+                    this.#position();
+                });
                 doc.defaultView.addEventListener('resize', () => this.#schedulePosition());
                 doc.addEventListener('pointerdown', event => {
                     if (!event.target.closest('[data-quill-toolbar]')) {
@@ -615,7 +621,6 @@
             }
             const block = this.#editor.getBlock(path), element = this.#editor.canvas.getElement(path);
             const shared = block.component;
-            const computed = doc.defaultView.getComputedStyle(element);
             const toolbar = doc.createElement('div'); toolbar.dataset.quillToolbar = ''; toolbar.role = 'toolbar'; toolbar.setAttribute('aria-label', 'Block toolbar');
             handle.style.cssText = ''; toolbar.append(handle);
             const label = doc.createElement(shared ? 'span' : 'button'); label.className = 'quill-toolbar-label';
@@ -657,19 +662,35 @@
                 toolbar.append(before, after, selectParent, this.#button(doc, 'Duplicate block', 'copy', () => this.#editor.duplicateBlock(path), 'duplicate'));
                 const tag = block.descriptor.name.toLowerCase();
                 if (['div', 'section', 'article', 'main', 'aside', 'header', 'footer', 'nav', 'form'].includes(tag)) {
-                    const layout = computed.display.includes('grid') ? 'grid' : computed.display.includes('flex') ? (computed.flexDirection.includes('column') ? 'column' : 'row') : 'block';
-                    toolbar.append(this.#select(doc, 'Layout', layout, { block: 'Block', row: 'Row', column: 'Column', grid: 'Grid' }, value => {
+                    const group = doc.createElement('div'); group.style.display = 'contents';
+                    const layout = this.#select(doc, 'Layout', 'block', { block: 'Block', row: 'Row', column: 'Column', grid: 'Grid' }, value => {
                         const style = this.#editor.getStyleDeclarations(path); style.display = ['row', 'column'].includes(value) ? 'flex' : value;
                         if (['row', 'column'].includes(value)) style.flexDirection = value; else style.removeProperty('flex-direction');
                         this.#editor.setStyleDeclarations(style.cssText, path);
-                    }));
-                    if (/flex|grid/.test(computed.display)) toolbar.append(this.#select(doc, 'Align items', computed.alignItems, { '': 'Align', start: 'Start', center: 'Center', end: 'End', stretch: 'Stretch' }, value => this.#editor.setStyle('align-items', value, path)));
+                    });
+                    const align = this.#select(doc, 'Align items', '', { '': 'Align', start: 'Start', center: 'Center', end: 'End', stretch: 'Stretch' }, value => this.#editor.setStyle('align-items', value, path));
+                    group.append(layout, align); toolbar.append(group);
+                    this.#refreshStyleControls = () => {
+                        const computed = doc.defaultView.getComputedStyle(element);
+                        const flex = computed.display.includes('flex'), grid = computed.display.includes('grid');
+                        layout.value = grid ? 'grid' : flex ? (computed.flexDirection.includes('column') ? 'column' : 'row') : 'block';
+                        align.hidden = !flex && !grid;
+                        align.value = computed.alignItems;
+                        if (align.selectedIndex < 0) align.value = '';
+                    };
                 } else if (block.content && !['script', 'style'].includes(tag)) {
-                    let alignment = computed.textAlign;
-                    if (alignment === 'start') alignment = computed.direction === 'rtl' ? 'right' : 'left';
-                    if (alignment === 'end') alignment = computed.direction === 'rtl' ? 'left' : 'right';
-                    toolbar.append(this.#select(doc, 'Text alignment', alignment, { '': 'Align', left: 'Left', center: 'Center', right: 'Right', justify: 'Justify' }, value => this.#editor.setStyle('text-align', value, path)));
+                    const align = this.#select(doc, 'Text alignment', '', { '': 'Align', left: 'Left', center: 'Center', right: 'Right', justify: 'Justify' }, value => this.#editor.setStyle('text-align', value, path));
+                    toolbar.append(align);
+                    this.#refreshStyleControls = () => {
+                        const computed = doc.defaultView.getComputedStyle(element);
+                        let alignment = computed.textAlign;
+                        if (alignment === 'start') alignment = computed.direction === 'rtl' ? 'right' : 'left';
+                        if (alignment === 'end') alignment = computed.direction === 'rtl' ? 'left' : 'right';
+                        align.value = alignment;
+                        if (align.selectedIndex < 0) align.value = '';
+                    };
                 }
+                this.#refreshStyleControls?.();
                 if (['img', 'video'].includes(tag)) toolbar.append(this.#button(doc, tag === 'img' ? 'Replace image' : 'Replace video', tag === 'img' ? 'image' : 'video', async () => {
                     const panel = await this.#editor.ui.properties.showCategory(tag === 'img' ? 'image' : 'video'); const field = panel.querySelector('[data-attribute=src]'); field?.focus(); field?.select();
                 }, 'replace-image'));

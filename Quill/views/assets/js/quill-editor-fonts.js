@@ -35,6 +35,12 @@
             }
             return groups;
         }
+        styleSignature(block) {
+            const properties = ['font-family', 'font-weight', 'font-style'];
+            return JSON.stringify(Object.entries(this.groups(block)).sort(([left], [right]) => left.localeCompare(right))
+                .map(([scope, values]) => [scope, ...properties.map(property => values[property] || '')])
+                .filter(([, ...values]) => values.some(Boolean)));
+        }
         contexts(groups, parent, tag = '') {
             const apply = (values, inherited) => {
                 const result = structuredClone(inherited);
