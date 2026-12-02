@@ -142,11 +142,13 @@ final class ExternalPageOverrides
         }
         return (new ExternalStructureOverrides())->apply($source,$records);
     }
-    private function conversion(array $source, \stdClass $settings, \stdClass $assets, ?QuillPage $owner=null): ConversionResult
+    private function conversion(array $source, \stdClass $settings, \stdClass $assets, ?QuillPage $owner=null, ?string $publishedComponentKey=null): ConversionResult
     {
         $source['document']->settings=$settings; $source['document']->assets=$assets;
         $namespace='Quill/external/'.($owner?->source_key??$source['namespace']??'source');
-        $contentSource=new EditorContentSource($source['document'],$source['blocks'],$owner);
+        $contentSource = $publishedComponentKey === null
+            ? new EditorContentSource($source['document'], $source['blocks'], $owner)
+            : new ExternalComponentContentSource($publishedComponentKey, $source['document'], $source['blocks'], $owner);
         $result=(new QuillToUrpcConverter())->convert($contentSource,$namespace);
         $keys=[]; foreach($source['identities'] as $identity)$keys[$identity['uid']]=$identity['source_key'];
         $visit=function(array $blocks)use(&$visit,$result,$keys,$owner,$contentSource):void {
@@ -199,7 +201,13 @@ final class ExternalPageOverrides
             return $this->conversion(['document'=>$import->document,'blocks'=>$import->blocks,'identities'=>$import->identities,'namespace'=>self::resourceKey($definition->key,$kind)],new \stdClass(),(object)['styles'=>[],'scripts'=>[]],$page);
         }
         $saved=$owner->getDocument();
-        return $this->conversion($this->apply($this->source($definition),$this->records($owner)),$saved->settings??new \stdClass(),$saved->assets??(object)['styles'=>[],'scripts'=>[]],$page);
+        return $this->conversion(
+            $this->apply($this->source($definition), $this->records($owner)),
+            $saved->settings ?? new \stdClass(),
+            $saved->assets ?? (object) ['styles' => [], 'scripts' => []],
+            $page,
+            !$draft && $kind === 'component' ? $definition->key : null,
+        );
     }
     public function componentSource(ExternalDocument $definition): ExternalComponentContentSource
     {
@@ -228,7 +236,8 @@ final class ExternalPageOverrides
     public function save(QuillPage $page, \stdClass $input, int $version, string $mode, int $adminId, string $sourceRevision): array
     {
         if(!in_array($mode,['draft','publish'],true))throw new \InvalidArgumentException('Choose draft or publish.');
-        $source=$this->source($this->definition($page));
+        $definition = $this->definition($page);
+        $source = $this->source($definition);
         if(!hash_equals($source['revision'],$sourceRevision))throw new \DomainException('The provider document changed. Reload before saving; your current edits have not been saved.');
         if(self::isComponent($page) && isset($input->settings->styles) && get_object_vars(ConversionInput::object($input->settings->styles,'component/styles'))!==[])throw new \InvalidArgumentException('Use the component block inspector for styling; page-wide body styles do not belong to a component.');
         $mapped=(new EditorDocumentMapper())->map($input,$page->getDocument(),$page);
@@ -246,6 +255,15 @@ final class ExternalPageOverrides
                 $records[$uid]??=(object)['schema_version'=>1,'kind'=>'override','urpc_uid'=>$uid];
                 $records[$uid]->changes=$changes;
             }
+        }
+        if ($mode === 'publish' && self::isComponent($page)) {
+            $this->conversion(
+                $this->apply($source, $records),
+                $mapped->document->settings,
+                $mapped->document->assets,
+                $page,
+                $definition->key,
+            );
         }
         return $this->persist($page,$records,$mapped->document->settings,$mapped->document->assets,$version,$mode,$adminId,$input);
     }

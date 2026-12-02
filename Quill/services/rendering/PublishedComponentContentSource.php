@@ -27,17 +27,22 @@ final class PublishedComponentContentSource implements QuillContentSource, Anima
     {
         // Keep the source manifest's ownership/integrity checks before selecting a newer version.
         $captured = $this->source->getComponent($componentId, $path);
-        $component = (new QuillComponent())->useConnectionFrom($this->database)->newQuery()->where(['id' => $componentId])->firstModel();
-        $snapshotId = $component?->getParam('published_snapshot_id');
-        if ($component !== null && $component->getParam('deleted_at') === null && $snapshotId !== null) {
-            $snapshot = (new QuillComponentSnapshot())->useConnectionFrom($this->database)->newQuery()->where([
-                'id' => $snapshotId, 'component_id' => $componentId,
-            ])->firstModel();
-            if ($snapshot === null) throw ConversionException::at($path, "The published snapshot for component {$componentId} is missing or belongs to another component.");
-            return new self(new SnapshotQuillContentSource($snapshot), $this->database);
-        }
         // Legacy components may only have a snapshot captured when their host page was published.
-        // Retain it for unpublished/deleted sources rather than exposing working drafts.
-        return new self($captured, $this->database);
+        return self::latest($componentId, $this->database, $path) ?? new self($captured, $this->database);
+    }
+
+    public static function latest(int $componentId, DatabaseManager $database, string $path): ?self
+    {
+        $component = (new QuillComponent())->useConnectionFrom($database)->newQuery()->where(['id' => $componentId])->firstModel();
+        $snapshotId = $component?->getParam('published_snapshot_id');
+        if ($component === null || $component->getParam('deleted_at') !== null || $snapshotId === null) {
+            return null;
+        }
+
+        $snapshot = (new QuillComponentSnapshot())->useConnectionFrom($database)->newQuery()->where([
+            'id' => $snapshotId, 'component_id' => $componentId,
+        ])->firstModel();
+        if ($snapshot === null) throw ConversionException::at($path, "The published snapshot for component {$componentId} is missing or belongs to another component.");
+        return new self(new SnapshotQuillContentSource($snapshot), $database);
     }
 }
