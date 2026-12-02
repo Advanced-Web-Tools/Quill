@@ -92,7 +92,8 @@ final class ExternalStructureOverrides
                 'placement' => $placement];
             if ($isNew) {
                 $record->block = ConversionInput::copy($blocks[$at['id']]);
-                $record->block->children = []; // Descendants have independent UID records and anchors.
+                // Descendants have independent UID records and anchors.
+                if ($record->block->kind === 'element') $record->block->children = [];
             } else $record->changes = [];
             $records[$uid] = $record;
         }
@@ -113,12 +114,17 @@ final class ExternalStructureOverrides
                 throw new \UnexpectedValueException('Invalid inserted external block.');
             }
             $block = ConversionInput::copy($record->block);
-            $block->children = []; $block->editor ??= new \stdClass(); $block->editor->urpcUid = $uid;
+            if ($block->kind === 'element') $block->children = [];
+            // Older insert records stored an empty child list even for component references.
+            if ($block->kind === 'component' && ($block->children ?? null) === []) unset($block->children);
+            $block->editor ??= new \stdClass(); $block->editor->urpcUid = $uid;
             $byUid[$uid] = $nextId; $source['blocks'][$nextId++] = $block;
         }
         $detach = function(int $id) use (&$source): void {
             foreach ($source['document']->sections as $section) $section->blocks = array_values(array_diff($section->blocks, [$id]));
-            foreach ($source['blocks'] as $block) $block->children = array_values(array_diff($block->children ?? [], [$id]));
+            foreach ($source['blocks'] as $block) {
+                if ($block->kind === 'element') $block->children = array_values(array_diff($block->children ?? [], [$id]));
+            }
         };
         $pending = [];
         foreach ($records as $uid => $record) {
@@ -139,7 +145,8 @@ final class ExternalStructureOverrides
                 unset($pending[$uid]); $progress = true;
                 $id = $byUid[$uid];
                 if ($parent !== null) {
-                    if (!isset($byUid[$parent]) || ($records[$parent]->operation ?? null) === 'remove') {
+                    if (!isset($byUid[$parent]) || ($records[$parent]->operation ?? null) === 'remove'
+                        || $source['blocks'][$byUid[$parent]]->kind !== 'element') {
                         $warnings[] = 'An added or moved block is hidden because its destination container is unavailable.'; continue;
                     }
                     $parentId = $byUid[$parent];
