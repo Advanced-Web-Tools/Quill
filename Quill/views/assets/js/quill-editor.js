@@ -189,7 +189,9 @@
                     }
                 }
                 const document = state.getDocument(), assets = editor.getPreviewAssets(document);
-                const updated = path && await canvas.updateBlock(document, bootstrap.css, assets, state.selectedPath, path);
+                const updated = path && await canvas.updateBlock(document, bootstrap.css, assets, state.selectedPath, path, {
+                    refreshSelection: event?.type !== 'canvastextfinished',
+                });
                 if (!updated) await canvas.render(document, bootstrap.css, assets, state.selectedPath, path ?? null);
                 canvas.select(state.selectedPath);
                 editor.dispatchEvent(new Event('canvasrendered'));

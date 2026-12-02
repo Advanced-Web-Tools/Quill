@@ -13,7 +13,7 @@
                 if (paste) paste.disabled = this.#toolbar.hasAttribute('data-component') || !editor.hasCopiedStyle;
             });
             document.querySelector('.editor-canvas-area').addEventListener('scroll', () => this.#schedulePosition());
-            document.addEventListener('pointerdown', () => { if (!this.#panel) { this.#closeMenu(); this.#finishText(); } });
+            document.addEventListener('pointerdown', () => { if (!this.#panel) { this.#closeMenu(); this.#finishText(false); } });
         }
         #panel = null; #panelAbort = null; #applying = false;
         #closeTextPanel(restore = true) {
@@ -152,6 +152,7 @@
         #applyTextData(descriptor, existing) {
             if (!this.#restoreTextRange() || (!existing && !descriptor.renderer)) return;
             if (existing === this.#text.parentElement) {
+                this.#textNeedsRefresh = true;
                 this.#editor.state.updateBlock(this.#path, {descriptor}, 'canvas');return;
             }
             const doc = this.#text.ownerDocument;
@@ -250,6 +251,7 @@
             });
         }
         #textTail = []; #textTailNodes = [];
+        #pendingTextExit = null; #textNeedsRefresh = false;
         #pointerActive = false; #originalInline = new WeakMap(); #text = null; #range = null; #textMode = false; #richControls = null; #returnToText = null; #lineBreak = null;
         #textRoot(node) {
             let element = node?.nodeType === 1 ? node : node?.parentElement;
@@ -282,8 +284,20 @@
             }, true);
             doc.defaultView.addEventListener('auxclick', event => { if (linkFor(event)) event.preventDefault(); }, true);
             doc.addEventListener('pointerdown', () => { this.#pointerActive = true; }, true);
-            doc.addEventListener('pointerup', () => { this.#pointerActive = false; }, true);
-            doc.addEventListener('pointercancel', () => { this.#pointerActive = false; }, true);
+            doc.addEventListener('pointerup', () => {
+                this.#pointerActive = false;
+                const pending = this.#pendingTextExit;
+                if (pending) requestAnimationFrame(() => {
+                    if (this.#pendingTextExit === pending) this.#finishText(false);
+                });
+            }, true);
+            doc.addEventListener('pointercancel', () => {
+                this.#pointerActive = false;
+                if (this.#pendingTextExit) this.#finishText(false);
+            }, true);
+            doc.addEventListener('click', () => {
+                if (this.#pendingTextExit) this.#finishText(false);
+            }, true);
             doc.addEventListener('dblclick', event => {
                 if (this.#editor.canvas.picking || event.target.closest('[data-quill-toolbar]')) return;
                 const root = this.#textRoot(event.target);
@@ -295,7 +309,9 @@
                 const selection = doc.getSelection();
                 if (!selection.rangeCount || selection.isCollapsed || !selection.toString().trim()) return;
                 const root = this.#textRoot(selection.anchorNode);
-                if (root && root.contains(selection.focusNode) && !this.#text) this.#startText(root, selection.getRangeAt(0));
+                if (root && root.contains(selection.focusNode) && (!this.#text || (this.#pendingTextExit && root !== this.#text.parentElement))) {
+                    this.#startText(root, selection.getRangeAt(0));
+                }
             });
             doc.addEventListener('selectionchange', () => {
                 if (!this.#text?.isConnected || this.#panel) return;
@@ -313,11 +329,11 @@
         }
         #startText(root, selectedRange = null) {
             if (this.#text?.parentElement === root) return;
-            this.#text?.blur();
             const doc = root.ownerDocument, path = root.dataset.quillEditorNode;
             // Keep offsets before moving nodes into the editing host.
             const offset = (node, at) => { const range = doc.createRange(); range.selectNodeContents(root); range.setEnd(node, at); return range.toString().length; };
             const offsets = selectedRange ? [offset(selectedRange.startContainer, selectedRange.startOffset), offset(selectedRange.endContainer, selectedRange.endOffset)] : null;
+            this.#finishText(false);
             this.#editor.select(path);
             this.#originalInline = new WeakMap(); this.#inlineData.clear();
             root.querySelectorAll('[data-quill-editor-node]').forEach(node => {
@@ -338,6 +354,7 @@
             this.#textTail = this.#textTailNodes.map(node => this.#editor.state.getBlock(node.dataset.quillEditorNode));
             const after = root.childNodes[prefix.length] || null;
             text.append(...prefix); root.insertBefore(text, after); root.draggable = false; this.#text = text;
+            this.#textNeedsRefresh = false;
             this.#syncTextPlaceholder();
             text.addEventListener('input', () => {
                 this.#invoke(() => { this.#syncTextPlaceholder(); this.#saveText(); }, false);
@@ -355,7 +372,7 @@
                 }
             });
             text.addEventListener('blur', event => {
-                if (this.#panel || this.#toolbar?.contains(event.relatedTarget)) return;
+                if (this.#text !== text || this.#panel || this.#toolbar?.contains(event.relatedTarget)) return;
                 this.#finishText();
             });
             text.focus({ preventScroll: true });
@@ -372,29 +389,43 @@
             doc.getSelection().removeAllRanges(); doc.getSelection().addRange(range); this.#range = range.cloneRange();
             this.#showText(!!offsets);
         }
-        #finishText() {
-            this.#closeTextPanel(false);
-            const text = this.#text; if (!text) return;
+        #finishText(waitForPointer = true) {
+            const text = this.#text;
+            if (waitForPointer && this.#pointerActive && text?.isConnected) {
+                // Leave the editing host mounted until the click or new selection has been resolved.
+                this.#pendingTextExit = text;
+                return;
+            }
+            this.#pendingTextExit = null;
+            if (!text) { this.#closeTextPanel(false); return; }
+            const needsRefresh = this.#textNeedsRefresh;
+            this.#textNeedsRefresh = false;
             this.#text = null; this.#range = null; this.#textMode = false;
             if (text.isConnected) {
                 const root = text.parentElement;
-                const path = root.dataset.quillEditorNode;
-                text.querySelectorAll('[data-quill-editor-placeholder]').forEach(node => node.remove());
-                root.draggable = true; text.replaceWith(...text.childNodes);
-                const refresh = () => {
+                this.#editor.canvas.preserveScroll(root, () => {
+                    this.#closeTextPanel(false);
+                    const doc = text.ownerDocument, selection = doc.getSelection();
+                    if (text.contains(selection.anchorNode) || text.contains(selection.focusNode)) selection.removeAllRanges();
+                    if (doc.activeElement === text) text.blur();
+                    text.querySelectorAll('[data-quill-editor-placeholder]').forEach(node => node.remove());
+                    root.querySelectorAll('[data-quill-inline-id]').forEach(node => node.removeAttribute('data-quill-inline-id'));
+                    root.draggable = true;
+                    text.replaceWith(...text.childNodes);
+                    this.#showText(false);
+                });
+                if (needsRefresh) queueMicrotask(() => {
                     if (!root.isConnected || this.#text?.isConnected) return;
-                    this.#editor.dispatchEvent(new CustomEvent('canvastextfinished', { detail: { path } }));
-                };
-                // Let the canvas select the clicked block before replacing the edited subtree.
-                if (this.#pointerActive) {
-                    text.ownerDocument.addEventListener('click', () => queueMicrotask(refresh), { capture: true, once: true });
-                } else queueMicrotask(refresh);
-            }
+                    this.#editor.dispatchEvent(new CustomEvent('canvastextfinished', { detail: { path: root.dataset.quillEditorNode } }));
+                });
+                return;
+            } else this.#closeTextPanel(false);
             this.#showText(false);
         }
         #saveText() {
             if (this.#applying) return;
             const text = this.#text; if (!text?.isConnected) return;
+            this.#textNeedsRefresh = true;
             const path = text.parentElement.dataset.quillEditorNode;
             const seen = new Set([this.#editor.state.getBlock(path)._quill?.editor?.urpcUid]);
             const remember = (node, block) => {
