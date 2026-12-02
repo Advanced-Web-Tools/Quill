@@ -28,6 +28,7 @@ final class QuillDocumentConverter
             $fontsEntered = true;
             $animationSettings = $input->settings ?? new \stdClass();
             $animations = \Quill\services\animations\AnimationDefinitions::compile($animationSettings, $context->sourceNamespace . '/' . $path);
+            $context->collectAnimationFonts($animationSettings->animations ?? new \stdClass());
             if ($animations['css'] !== '') $context->addCss($animations['css']);
             if ($animations['click']) $context->collectAssets((object) ['assets' => (object) ['scripts' => ['/awt_packages/Quill/views/assets/js/quill-animation-runtime.js']]], $path);
             foreach ($animationSettings->animation_bindings ?? [] as $binding) {

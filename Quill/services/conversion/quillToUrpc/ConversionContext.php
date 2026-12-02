@@ -4,6 +4,7 @@ namespace Quill\services\conversion\quillToUrpc;
 
 use Quill\services\conversion\shared\ConversionException;
 use Quill\services\conversion\shared\ConversionInput;
+use Quill\services\fonts\GoogleFonts;
 
 final class ConversionContext
 {
@@ -31,13 +32,35 @@ final class ConversionContext
     public function enterFonts(array $groups, string $tag = '', string $content = ''): void
     {
         $parent = end($this->fontStack) ?: ['families' => [], 'weights' => [400], 'italics' => [0]];
-        $contexts = \Quill\services\fonts\GoogleFonts::contexts($groups, $parent, $tag);
-        $this->fontStack[] = \Quill\services\fonts\GoogleFonts::inherited($contexts);
-        if (trim($content) === '') return;
+        $contexts = GoogleFonts::contexts($groups, $parent, $tag);
+        $this->fontStack[] = GoogleFonts::inherited($contexts);
+        if (trim($content) !== '') $this->requestFonts($contexts);
+    }
+
+    public function collectAnimationFonts(\stdClass $animations, array $groups = [], string $tag = ''): void
+    {
+        $parent = end($this->fontStack) ?: ['families' => [], 'weights' => [400], 'italics' => [0]];
+        foreach (get_object_vars($animations) as $animation) {
+            $tracks = $animation->tracks;
+            $fontTracks = ['font-family', 'font-weight', 'font-style'];
+            if (!array_intersect($fontTracks, array_keys(get_object_vars($tracks)))) continue;
+            $base = GoogleFonts::inherited(GoogleFonts::contexts($groups, $parent, $tag));
+            $contexts = [$base];
+            foreach ($fontTracks as $property) {
+                foreach ($tracks->{$property} ?? [] as $frame) {
+                    $contexts[] = GoogleFonts::contexts(['base' => [$property => $frame->value]], $base)[0];
+                }
+            }
+            $this->requestFonts([GoogleFonts::inherited($contexts)]);
+        }
+    }
+
+    private function requestFonts(array $contexts): void
+    {
         foreach ($contexts as $context) foreach ($context['families'] as $family) {
-            $font = \Quill\services\fonts\GoogleFonts::find($family);
+            $font = GoogleFonts::find($family);
             foreach ($context['weights'] as $weight) foreach ($context['italics'] as $italic) {
-                $variant = \Quill\services\fonts\GoogleFonts::variant($font, $weight, $italic);
+                $variant = GoogleFonts::variant($font, $weight, $italic);
                 $this->fontRequests[$family][$variant] = true;
             }
         }

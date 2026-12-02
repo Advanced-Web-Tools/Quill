@@ -64,7 +64,8 @@
                 const button = doc.createElement('button'); button.type = 'button';
                 button.addEventListener('click', event => {
                     event.preventDefault(); event.stopPropagation();
-                    if (this.#locked || !this.#hover) return;
+                    if (this.#locked) { this.#picker.close(); return; }
+                    if (!this.#hover) return;
                     const { sectionIndex, parentPath, index } = this.#hover;
                     this.#picker.open({ sectionIndex, parentPath, index });
                 });
@@ -167,9 +168,10 @@
             this.#overlay.dataset.orientation = target.orientation;
             this.#overlay.toggleAttribute('data-locked', !!this.#locked);
             const button = this.#overlay.firstElementChild;
-            button.setAttribute('aria-label', this.#locked ? 'Insertion position locked' : 'Add block here');
+            const label = this.#locked ? 'Cancel insertion' : 'Add block here';
+            button.setAttribute('aria-label', label);
             button.setAttribute('aria-pressed', String(!!this.#locked));
-            button.title = this.#locked ? 'Choose a block from Add block' : 'Add block here';
+            button.title = label;
             button.innerHTML = `<i class="fa-solid fa-${this.#locked ? 'lock' : 'plus'}" aria-hidden="true"></i>`;
         }
     }

@@ -3,6 +3,7 @@ namespace Quill\services\animations;
 
 use Quill\services\conversion\quillToUrpc\ConversionContext;
 use Quill\services\conversion\quillToUrpc\QuillContentSource;
+use Quill\services\fonts\GoogleFonts;
 
 final class BlockAnimations
 {
@@ -21,6 +22,7 @@ final class BlockAnimations
                 'target' => (object) ['section' => 'target', 'path' => [0]]];
         }
         $compiled = AnimationDefinitions::compile($settings, $context->sourceNamespace . '/' . $path);
+        $context->collectAnimationFonts($settings->animations, GoogleFonts::groups($input), $input->descriptor->name ?? '');
         if ($compiled['css'] !== '') $context->addCss($compiled['css']);
         if ($compiled['click']) $context->collectAssets((object) ['assets' => (object) ['scripts' => ['/awt_packages/Quill/views/assets/js/quill-animation-runtime.js']]], $path);
         foreach ($blocks as $block) {

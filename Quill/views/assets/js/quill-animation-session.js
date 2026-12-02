@@ -5,11 +5,13 @@
     const styleObject = css => { const value = document.createElement('div').style; value.cssText = css; return value; };
     const reject = () => { throw new Error('Animation Studio edits visual styles only. Content, attributes, actions and structure are unavailable.'); };
     class QuillAnimationSession extends EventTarget {
-        #animation; #initial; #baseline; #element; #effects = []; #undo = []; #redo = [];
+        #animation; #initial; #baseline; #element; #sheet; #generation = 0; #effects = []; #effectsDirty = true; #undo = []; #redo = [];
         time = 0; selected = null; playing = false;
         constructor(animation, element) {
             super(); this.#animation = copy(animation); this.#initial = JSON.stringify(animation); this.#element = element;
             this.#baseline = styleObject(element.style.cssText);
+            this.#sheet = element.ownerDocument.createElement('style');
+            element.ownerDocument.head.append(this.#sheet);
             for (const [property, axis] of Object.entries(window.QuillAnimations.axes)) {
                 try { element.ownerDocument.defaultView.CSS.registerProperty({ name: property, syntax: axis.syntax, inherits: false, initialValue: axis.initial }); } catch { /* Already registered in this preview document. */ }
                 const values = window.QuillAnimations.components(this.#baseline.getPropertyValue(axis.group) === 'none' ? '' : this.#baseline.getPropertyValue(axis.group));
@@ -25,7 +27,7 @@
         get canUndo() { return !!this.#undo.length; }
         get canRedo() { return !!this.#redo.length; }
         #remember() { this.#undo.push(this.definition); if (this.#undo.length > 100) this.#undo.shift(); this.#redo = []; }
-        #notify() { this.seek(this.time); this.dispatchEvent(new Event('change')); }
+        #notify() { this.#effectsDirty = true; this.seek(this.time); this.dispatchEvent(new Event('change')); }
         configure(changes) {
             const next = { ...this.definition, ...changes };
             if (!window.QuillAnimations.validEasing(next.easing)) throw new Error('Use a CSS easing such as ease-in-out or cubic-bezier(0.2, 0.8, 0.2, 1).');
@@ -52,7 +54,7 @@
             return this.#expand(value.replace(/var\(\s*(--[\w-]+)\s*(?:,\s*([^()]+))?\)/g, (all, name, fallback) => style.getPropertyValue(name) || this.#baseline.getPropertyValue(name) || fallback || all), style, depth + 1);
         }
         apply(css) {
-            const before = this.declarations(), after = styleObject(css);
+            const before = styleObject(this.declarations().cssText), after = styleObject(css);
             const changes = new Map();
             for (const property of new Set([...before, ...after])) {
                 const value = after.getPropertyValue(property);
@@ -119,19 +121,40 @@
         undo() { if (!this.canUndo) return; this.#redo.push(this.definition); this.#animation = this.#undo.pop(); this.selected = null; this.#notify(); }
         redo() { if (!this.canRedo) return; this.#undo.push(this.definition); this.#animation = this.#redo.pop(); this.selected = null; this.#notify(); }
         #cancel() { this.#effects.forEach(effect => effect.cancel()); this.#effects = []; }
-        seek(time) {
-            this.playing = false; this.#cancel(); this.time = Math.max(0, Math.min(this.#animation.duration, Number(time) || 0));
+        #rebuildEffects() {
+            this.#cancel();
+            this.#effectsDirty = false;
             const animation = this.#animation;
             for (const group of ['translate','scale']) {
                 if (Object.keys(animation.tracks).some(property => window.QuillAnimations.axes[property]?.group === group)) this.#element.style.setProperty(group, ['x','y','z'].map(axis => `var(--quill-animation-${group}-${axis})`).join(' '));
                 else this.#element.style.setProperty(group, this.#baseline.getPropertyValue(group));
             }
+            const names = [], rules = [], declaration = styleObject('');
+            this.#generation++;
             for (const [property, frames] of Object.entries(animation.tracks)) {
-                const effect = this.#element.animate(frames.map(frame => ({ [property]: frame.value, offset: frame.time / animation.duration, easing: frame.easing || animation.easing })), {
-                    duration: animation.duration, delay: animation.delay, iterations: animation.iterations === 'infinite' ? Infinity : animation.iterations,
-                    direction: animation.direction, fill: animation.fillMode, easing: 'linear',
+                const name = `quill-studio-${this.#generation}-${names.length}`;
+                names.push(name);
+                const keyframes = frames.map(frame => {
+                    declaration.cssText = '';
+                    declaration.setProperty(property, frame.value);
+                    if (frame.easing) declaration.animationTimingFunction = frame.easing;
+                    return `${(frame.time / animation.duration * 100).toFixed(8)}%{${declaration.cssText}}`;
                 });
-                effect.pause(); effect.currentTime = animation.delay + this.time; this.#effects.push(effect);
+                rules.push(`@keyframes ${name}{${keyframes.join('')}}`);
+            }
+            this.#sheet.textContent = rules.join('\n');
+            this.#element.style.setProperty('animation', names.map(name =>
+                `${name} ${animation.duration}ms ${animation.easing} ${animation.delay}ms ${animation.iterations} ${animation.direction} ${animation.fillMode} paused`
+            ).join(', ') || 'none', 'important');
+            this.#effects = this.#element.getAnimations();
+        }
+        seek(time) {
+            this.playing = false;
+            this.time = Math.max(0, Math.min(this.#animation.duration, Number(time) || 0));
+            if (this.#effectsDirty) this.#rebuildEffects();
+            for (const effect of this.#effects) {
+                effect.pause();
+                effect.currentTime = this.#animation.delay + this.time;
             }
             this.dispatchEvent(new Event('seek'));
         }
@@ -147,7 +170,7 @@
             if (this.#effects.every(effect => effect.playState === 'finished')) this.playing = false;
         }
         pause() { this.seek(this.time); }
-        destroy() { this.#cancel(); this.playing = false; }
+        destroy() { this.#cancel(); this.#sheet.remove(); this.playing = false; }
     }
 
     class QuillAnimationAdapter extends EventTarget {
@@ -159,7 +182,7 @@
             this.modules = editor.modules; this.fonts = editor.fonts; this.selectedPath = path;
             this.styleViewport = editor.styleViewport; this.styleState = 'default'; this.styleScope = 'base'; this.breakpoints = copy(editor.breakpoints);
             this.editingContext = Object.freeze({ type: 'animation', isolated: true });
-            this.supportsProperty = property => property === 'move-transform' || (window.QuillAnimations.supports(property) && !['font-family'].includes(property));
+            this.supportsProperty = property => property === 'move-transform' || window.QuillAnimations.supports(property);
             this.reportError = reportError; this.isReadOnly = () => false;
             this.canvas = Object.freeze({ getElement: target => target === path ? element : null, picking: false });
             this.getStyleDeclarations = () => session.declarations();
