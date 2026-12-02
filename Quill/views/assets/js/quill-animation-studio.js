@@ -75,7 +75,22 @@
                 if (signal.aborted) return;
                 const definition = this.#libraryRecord ? this.#libraryRecord.definition : id ? registry[id] : { id: uid('qanim'), name: 'New animation', duration: 1200, delay: 0, iterations: 1, direction: 'normal', fillMode: 'both', easing: 'ease-in-out', tracks: {} };
                 this.#session = new window.QuillAnimationSession(definition, element);
-                this.#get('animated-properties').replaceChildren(...this.#propertyChoices.filter(property => window.QuillAnimations.supports(property)).map(property => new Option(property, property)));
+                const loadFonts = () => {
+                    const doc = element.ownerDocument;
+                    for (const url of this.#editor.fonts?.animationStylesheets(this.#session.definition.tracks, element.style) || []) {
+                        if ([...doc.querySelectorAll('link[rel=stylesheet]')].some(link => link.href === url)) continue;
+                        const link = doc.createElement('link'); link.rel = 'stylesheet'; link.href = url; doc.head.append(link);
+                    }
+                };
+                loadFonts();
+                this.#session.addEventListener('change', loadFonts, { signal });
+                const properties = new Set([...this.#propertyChoices, ...element.ownerDocument.defaultView.getComputedStyle(element)]);
+                const isImage = element.localName === 'img';
+                const availableProperties = [...properties].sort()
+                    .filter(property => window.QuillAnimations.supports(property) && (isImage || !['content', 'object-fit', 'object-position'].includes(property)));
+                this.#get('property').replaceChildren(...availableProperties
+                    .map(property => new Option(window.QuillAnimations.label(property), property)));
+                if (availableProperties.includes('opacity')) this.#get('property').value = 'opacity';
                 this.#adapter = new window.QuillAnimationAdapter(this.#editor, this.#session, element, error => this.#error(error));
                 this.#adapter.properties.add({ key: 'Quill:studio-effects', category: 'style', categoryLabel: 'Appearance', elements: [this.assetBase + 'studio-effects.js'] });
                 this.#get('properties').replaceChildren();
@@ -101,8 +116,32 @@
         #wire() {
             const options = { signal: this.#abort.signal }, session = this.#session;
             const setting = (id, key, read = input => input.value) => this.#get(id).addEventListener(id === 'name' ? 'input' : 'change', event => this.#attempt(() => session.configure({ [key]: read(event.target) })), options);
+            const numberSlider = (id, update) => {
+                const input = this.#get(id), slider = this.#get(id === 'keyframe-time' ? 'keyframe-time-slider' : `${id}-slider`);
+                if (!slider) return;
+                const sync = () => { if (document.activeElement !== slider && Number.isFinite(Number(input.value))) slider.value = input.value; };
+                input.addEventListener('input', sync, options);
+                slider.addEventListener('input', () => {
+                    input.value = slider.value;
+                    update(Number(slider.value));
+                }, options);
+                sync();
+            };
+            const easingValue = id => this.#get(id).value === 'custom' ? this.#get(`${id}-custom`).value.trim() : this.#get(id).value;
+            const easingSetting = (id, key) => {
+                const select = this.#get(id), custom = this.#get(`${id}-custom`);
+                select.addEventListener('change', () => {
+                    custom.hidden = select.value !== 'custom';
+                    if (custom.hidden) this.#attempt(() => session.configure({ [key]: select.value }));
+                    else custom.focus();
+                }, options);
+                custom.addEventListener('change', () => this.#attempt(() => session.configure({ [key]: custom.value.trim() })), options);
+            };
             setting('name', 'name'); setting('duration', 'duration', input => Number(input.value)); setting('delay', 'delay', input => Number(input.value));
-            setting('iterations', 'iterations', input => Number(input.value)); setting('direction', 'direction'); setting('fill', 'fillMode'); setting('easing', 'easing');
+            setting('iterations', 'iterations', input => Number(input.value)); setting('direction', 'direction'); setting('fill', 'fillMode'); easingSetting('easing', 'easing');
+            for (const [id, key] of [['duration', 'duration'], ['delay', 'delay'], ['iterations', 'iterations']]) {
+                numberSlider(id, value => this.#attempt(() => session.configure({ [key]: value })));
+            }
             this.#get('infinite').addEventListener('change', event => this.#attempt(() => session.configure({ iterations: event.target.checked ? 'infinite' : Number(this.#get('iterations').value) || 1 })), options);
             this.#get('playhead').addEventListener('input', event => { session.seek(Number(event.target.value)); this.#renderTime(); }, options);
             this.#get('play').addEventListener('click', () => {
@@ -113,9 +152,16 @@
             this.#get('redo').addEventListener('click', () => session.redo(), options);
             this.#get('add-keyframe').addEventListener('click', () => this.#attempt(() => session.add(this.#get('property').value.trim())), options);
             this.#get('delete-keyframe').addEventListener('click', () => session.remove(), options);
-            const edit = () => this.#attempt(() => session.editKeyframe({ time: Number(this.#get('keyframe-time').value), value: this.#get('keyframe-value').value, easing: this.#get('keyframe-easing').value }));
-            for (const id of ['keyframe-time','keyframe-value','keyframe-easing']) this.#get(id).addEventListener(id === 'name' ? 'input' : 'change', edit, options);
-            session.addEventListener('change', () => { this.#render(); this.#preview.fit(); }, options);
+            const edit = () => this.#attempt(() => session.editKeyframe({ time: Number(this.#get('keyframe-time').value), value: this.#get('keyframe-value').value, easing: easingValue('keyframe-easing') }));
+            for (const id of ['keyframe-time','keyframe-value']) this.#get(id).addEventListener('change', edit, options);
+            numberSlider('keyframe-time', edit);
+            this.#get('keyframe-easing').addEventListener('change', () => {
+                const custom = this.#get('keyframe-easing-custom'), select = this.#get('keyframe-easing');
+                custom.hidden = select.value !== 'custom';
+                if (custom.hidden) edit(); else custom.focus();
+            }, options);
+            this.#get('keyframe-easing-custom').addEventListener('change', edit, options);
+            session.addEventListener('change', () => this.#render(), options);
             session.addEventListener('selectionchange', () => this.#render(), options);
             session.addEventListener('seek', () => this.#renderTime(), options);
         }
@@ -123,7 +169,15 @@
             if (!this.#session) return;
             const session = this.#session; this.#get('playhead').max = session.definition.duration;
             this.#get('playhead').value = session.time; this.#get('time').textContent = `${Math.round(session.time)} / ${session.definition.duration} ms`;
-            this.#get('play').textContent = session.playing ? 'Pause' : 'Play';
+            const keyframeSlider = this.#get('keyframe-time-slider');
+            keyframeSlider.max = session.definition.duration;
+            if (document.activeElement !== keyframeSlider) keyframeSlider.value = this.#get('keyframe-time').value || '0';
+            const play = this.#get('play'), label = session.playing ? 'Pause animation' : 'Play animation';
+            if (play.getAttribute('aria-label') !== label) {
+                play.setAttribute('aria-label', label); play.title = label;
+                play.replaceChildren(make('i', `fa-solid ${session.playing ? 'fa-pause' : 'fa-play'}`));
+                play.firstElementChild.setAttribute('aria-hidden', 'true');
+            }
             for (const marker of this.#get('tracks').querySelectorAll('.studio-track-playhead')) marker.style.left = `${session.time / session.definition.duration * 100}%`;
         }
         #playback() {
@@ -134,10 +188,26 @@
         #render() {
             const session = this.#session; if (!session) return;
             const animation = session.definition;
-            for (const [id, value] of Object.entries({ name: animation.name, duration: animation.duration, delay: animation.delay, iterations: animation.iterations === 'infinite' ? 1 : animation.iterations, direction: animation.direction, fill: animation.fillMode, easing: animation.easing })) {
-                const input = this.#get(id); if (document.activeElement !== input) input.value = value;
+            const setValue = (id, value) => {
+                const input = this.#get(id);
+                if (input instanceof HTMLSelectElement && value && ![...input.options].some(option => option.value === value)) input.add(new Option(value, value));
+                if (document.activeElement !== input) input.value = value;
+            };
+            const setEasing = (id, value) => {
+                const select = this.#get(id), custom = this.#get(`${id}-custom`);
+                const known = [...select.options].some(option => option.value === value && option.value !== 'custom');
+                select.value = value && !known ? 'custom' : value || '';
+                custom.value = value && !known ? value : '';
+                custom.hidden = select.value !== 'custom';
+            };
+            for (const [id, value] of Object.entries({ name: animation.name, duration: animation.duration, delay: animation.delay, iterations: animation.iterations === 'infinite' ? 1 : animation.iterations, direction: animation.direction, fill: animation.fillMode })) {
+                setValue(id, value);
+                const slider = this.#get(`${id}-slider`);
+                if (slider && document.activeElement !== slider) slider.value = value;
             }
+            setEasing('easing', animation.easing);
             this.#get('infinite').checked = animation.iterations === 'infinite'; this.#get('iterations').disabled = animation.iterations === 'infinite';
+            this.#get('iterations-slider').disabled = animation.iterations === 'infinite';
             this.#get('undo').disabled = !session.canUndo; this.#get('redo').disabled = !session.canRedo;
             this.#get('play').disabled = !Object.keys(animation.tracks).length;
             const singleTracks = Object.entries(animation.tracks).filter(([, frames]) => frames.length === 1);
@@ -192,7 +262,8 @@
             this.#get('keyframe').hidden = !frame;
             if (frame) {
                 this.#get('keyframe-property').textContent = window.QuillAnimations.label(selected.property);
-                for (const [id, value] of Object.entries({ 'keyframe-time': frame.time, 'keyframe-value': frame.value, 'keyframe-easing': frame.easing || '' })) if (document.activeElement !== this.#get(id)) this.#get(id).value = value;
+                for (const [id, value] of Object.entries({ 'keyframe-time': frame.time, 'keyframe-value': frame.value })) setValue(id, value);
+                setEasing('keyframe-easing', frame.easing || '');
             }
             this.#renderTime();
             if (focusedKeyframe) tracks.querySelector('[aria-pressed="true"]')?.focus();
