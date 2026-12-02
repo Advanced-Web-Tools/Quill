@@ -1,11 +1,11 @@
 {
   "name": "Quill",
-  "version": "1.1.2",
+  "version": "1.1.3",
   "minimum_awt_version": "27.0.0",
   "maximum_awt_version": null,
   "author": "ElStefanos",
   "type": 1,
-  "system_package": 1,
+  "system_package": 0,
   "description": "At glance visual page editor. Supports any URPC compatible page. Edit with ease.",
   "icon": "data/icon/icon.webp",
   "preview_image": "data/preview/preview.png",

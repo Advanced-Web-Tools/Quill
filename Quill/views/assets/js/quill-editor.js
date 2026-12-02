@@ -166,22 +166,27 @@
             if (event?.detail?.source === 'canvas') return;
             // Keep full renders and local patches ordered, reading the latest state at execution.
             canvasRenderQueue = canvasRenderQueue.then(async () => {
-                const document = state.getDocument(), assets = editor.getPreviewAssets();
+                const document = state.getDocument(), assets = editor.getPreviewAssets(document);
                 const path = event?.detail?.path;
                 const updated = path && await canvas.updateBlock(document, bootstrap.css, assets, state.selectedPath, path);
-                if (!updated) await canvas.render(document, bootstrap.css, assets, state.selectedPath);
+                if (!updated) await canvas.render(document, bootstrap.css, assets, state.selectedPath, path ?? null);
                 canvas.select(state.selectedPath);
                 editor.dispatchEvent(new Event('canvasrendered'));
             }).catch(showError);
             return canvasRenderQueue;
         }
         state.addEventListener('change', event => {
-            if (!['animations','animationbindings'].includes(event?.detail?.source)) { renderCanvas(event); updateSelection(); }
+            const { source, contentOnly } = event.detail || {};
+            if (!['animations', 'animationbindings'].includes(source)) {
+                renderCanvas(event);
+                if (source !== 'canvas' || !contentOnly) updateSelection();
+            }
             get('editor-state-status').textContent = state.dirty ? 'Session changes · not saved' : 'Document loaded';
         });
         state.addEventListener('componentrefresh', () => { renderCanvas(); updateSelection(); });
         state.addEventListener('selectionchange', () => { propertyError(null); updateSelection(); });
         editor.addEventListener('rendererschange', renderCanvas);
+        editor.addEventListener('canvastextfinished', renderCanvas);
         window.addEventListener('beforeunload', event => {
             if (state.dirty) { event.preventDefault(); event.returnValue = ''; }
         });

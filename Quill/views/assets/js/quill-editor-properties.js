@@ -10,6 +10,7 @@
         #categories = new Map();
         #mounted = new Map();
         #ticket = 0;
+        #textRefresh = null;
         #activeCategory = null;
         #selectionPath = null;
         #subscriptions = [];
@@ -59,13 +60,20 @@
                 tabs[index].focus();
             }, { signal: this.#abort.signal });
             const refresh = () => this.refresh();
-            this.#subscriptions.push(editor.on('change', refresh), editor.on('selectionchange', refresh), editor.on('canvasrendered', refresh), editor.on('styleviewportchange', refresh), editor.on('stylestatechange', refresh));
+            const update = event => {
+                if (event.detail?.source !== 'canvas' || !event.detail.contentOnly) return refresh();
+                clearTimeout(this.#textRefresh);
+                this.#textRefresh = setTimeout(refresh, 150);
+            };
+            this.#subscriptions.push(editor.on('change', update), editor.on('selectionchange', refresh), editor.on('canvasrendered', refresh), editor.on('styleviewportchange', refresh), editor.on('stylestatechange', refresh));
             editor.properties.addEventListener('change', refresh);
             this.#subscriptions.push(() => editor.properties.removeEventListener('change', refresh));
             this.refresh();
         }
 
         async refresh() {
+            clearTimeout(this.#textRefresh);
+            this.#textRefresh = null;
             const ticket = ++this.#ticket;
             const block = this.#editor.getSelectedBlock();
             if (this.#scopeControls) {
@@ -241,6 +249,7 @@
             item.container.remove();
         }
         destroy() {
+            clearTimeout(this.#textRefresh);
             this.#ticket++;
             this.#abort.abort();
             this.#subscriptions.splice(0).forEach(unsubscribe => unsubscribe());

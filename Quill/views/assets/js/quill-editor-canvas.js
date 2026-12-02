@@ -38,6 +38,8 @@
         #breakpoints = { tablet: 1024, mobile: 767 };
         #onMove = null;
         #dragHandle = null;
+        #selectedElement = null;
+        #selectedPath = null;
         #mainSection = null;
         #pickHandler = null;
         #selectionToolbar = null;
@@ -47,6 +49,7 @@
         #cancelResize = null;
         #components = new Map();
         #componentObserver = null;
+        #scrolledBlocks = new Set();
         #dragging = false;
         get interacting() { return this.#dragging || this.picking || !!this.#cancelResize; }
 
@@ -208,7 +211,14 @@
                 });
                 document.addEventListener('dragleave', event => { if (!event.relatedTarget) clearDrop(); });
                 document.addEventListener('dragend', () => this.setDragging(false));
-                document.addEventListener('scroll', () => { this.#positionHandle(); this.#positionResizer(); this.#positionComponents(); }, true);
+                document.addEventListener('scroll', event => {
+                    const element = event.target;
+                    if (element.hasAttribute?.('data-quill-editor-node')) {
+                        if (element.scrollTop || element.scrollLeft) this.#scrolledBlocks.add(element);
+                        else this.#scrolledBlocks.delete(element);
+                    }
+                    this.#positionHandle(); this.#positionResizer(); this.#positionComponents();
+                }, true);
                 frame.contentWindow.addEventListener('resize', () => { this.#positionResizer(); this.#positionComponents(); });
                 document.addEventListener('drop', event => {
                     const element = nodeFor(event.target);
@@ -393,14 +403,15 @@
                 if (event.key === 'Escape') { event.preventDefault(); text.blur(); }
             });
             text.addEventListener('blur', () => { element.draggable = true; text.replaceWith(document.createTextNode(text.innerText)); this.#positionResizer(); }, { once: true });
-            text.focus();
+            text.focus({ preventScroll: true });
             const selection = document.getSelection();
             selection.selectAllChildren(text);
             selection.collapseToEnd();
         }
 
-        async render(documentState, css, assets, selectedPath) {
+        async render(documentState, css, assets, selectedPath, editedPath = null) {
             await this.#ready;
+            const restoreScroll = this.#captureScroll(editedPath !== null);
             this.#cancelResize?.();
             this.#componentObserver?.disconnect(); this.#components.clear();
             const document = this.#frame.contentDocument;
@@ -409,7 +420,6 @@
             const mainDrop = this.#frame.ownerDocument.getElementById('editor-main-drop');
             if (mainDrop && this.#mainSection !== null) mainDrop.textContent = `Drop into ${documentState.sections[Number(this.#mainSection)].name}`;
             this.#cleanups.forEach(cleanup => cleanup()); this.#cleanups.clear();
-            const scrollTop = document.scrollingElement.scrollTop;
             document.head.querySelectorAll('style, link').forEach(element => element.remove());
             for (const asset of assets.styles || []) {
                 if (typeof asset !== 'string' || !safeUrl(asset, 'href', 'link')) continue;
@@ -488,8 +498,8 @@
                 const observe = node => { this.#componentObserver.observe(node); [...node.children].forEach(observe); };
                 observe(this.getElement(path));
             }
-            document.scrollingElement.scrollTop = scrollTop;
-            this.select(selectedPath);
+            restoreScroll();
+            this.select(selectedPath, { refresh: true });
             this.#renderContext = JSON.stringify([css, assets, documentState.settings || {}]);
         }
 
@@ -508,18 +518,46 @@
             }
             const hasComponent = node => !!node._quill?.component || node.children.some(hasComponent);
             if (!block || hasComponent(block) || current.querySelector('[data-quill-component]')) return false;
+            const restoreScroll = this.#captureScroll(true);
             const within = key => key === path || key.startsWith(path + '.');
             for (const [key, cleanup] of this.#cleanups) if (within(key)) { cleanup(); this.#cleanups.delete(key); }
             for (const key of this.#nodes.keys()) if (within(key)) this.#nodes.delete(key);
             for (const key of this.#baseRules.keys()) if (within(key)) this.#baseRules.delete(key);
             const document = current.ownerDocument;
-            const { scrollTop, scrollLeft } = document.scrollingElement;
             current.replaceWith(this.#createBlock(block, path, document, null, breakpoints));
             this.#baseStyles.textContent = [...this.#baseRules.values()].flat().join('\n');
-            document.scrollingElement.scrollTop = scrollTop; document.scrollingElement.scrollLeft = scrollLeft;
-            this.select(selectedPath); this.#positionComponents();
+            restoreScroll();
+            this.select(selectedPath, { refresh: true });
             document.dispatchEvent(new Event('quillresize'));
             return true;
+        }
+
+        #captureScroll(preserveBlocks) {
+            const preview = this.#frame.contentDocument.scrollingElement;
+            const area = this.#frame.closest('.editor-canvas-area');
+            const { scrollTop, scrollLeft } = preview;
+            const areaTop = area?.scrollTop, areaLeft = area?.scrollLeft;
+            const blocks = [];
+            for (const element of this.#scrolledBlocks) {
+                if (!element.isConnected) this.#scrolledBlocks.delete(element);
+                else if (preserveBlocks) blocks.push([element.dataset.quillEditorNode, element.scrollTop, element.scrollLeft]);
+            }
+            return () => {
+                for (const element of this.#scrolledBlocks) if (!element.isConnected) this.#scrolledBlocks.delete(element);
+                for (const [path, top, left] of blocks) {
+                    const element = this.getElement(path) || preview.querySelector(`[data-quill-editor-node="${CSS.escape(path)}"]`);
+                    if (!element) continue;
+                    element.scrollTop = top;
+                    element.scrollLeft = left;
+                    if (element.scrollTop || element.scrollLeft) this.#scrolledBlocks.add(element);
+                }
+                preview.scrollTop = scrollTop;
+                preview.scrollLeft = scrollLeft;
+                if (area) {
+                    area.scrollTop = areaTop;
+                    area.scrollLeft = areaLeft;
+                }
+            };
         }
 
         #createBlock(block, path, document, lockedRoot = null, breakpoints = this.#breakpoints) {
@@ -767,13 +805,16 @@
             handle.style.top = `${Math.max(0, bounds.top - 24)}px`;
         }
 
-        select(path) {
+        select(path, { refresh = false } = {}) {
+            const selected = this.getElement(path);
+            if (!refresh && path === this.#selectedPath && selected === this.#selectedElement) return;
             this.#cancelResize?.();
             this.#resizeObserver?.disconnect();
             this.#resizeOverlay?.remove(); this.#resizeOverlay = null;
             this.#dragHandle?.remove(); this.#dragHandle = null;
-            for (const element of this.#nodes.values()) element.removeAttribute('data-quill-editor-selected');
-            const selected = this.#nodes.get(path);
+            this.#selectedElement?.removeAttribute('data-quill-editor-selected');
+            this.#selectedElement = selected;
+            this.#selectedPath = path;
             selected?.setAttribute('data-quill-editor-selected', '');
             this.#positionComponents();
             if (!selected) { this.#selectionToolbar?.(null, null); return; }
