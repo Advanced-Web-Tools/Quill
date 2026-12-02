@@ -62,8 +62,8 @@
         isReadOnly(path = this.selectedPath) { return path !== null && this.state.componentRoot(path) !== null; }
         get selectedPath() { return this.state.selectedPath; }
         getDocument() { return this.state.getDocument(); }
-        getPreviewAssets() {
-            const doc = this.getDocument(), assets = { styles: new Set(doc.assets?.styles || []), scripts: new Set(doc.assets?.scripts || []) };
+        getPreviewAssets(doc = this.getDocument()) {
+            const assets = { styles: new Set(doc.assets?.styles || []), scripts: new Set(doc.assets?.scripts || []) };
             const visit = blocks => blocks.forEach(block => {
                 if (block._quill?.definition_key === 'Quill:icon' || block.attributes?.['data-quill-icon']) assets.styles.add('https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.7.2/css/all.min.css');
                 for (const type of ['styles', 'scripts']) for (const url of block._quill?.component?.assets?.[type] || []) assets[type].add(url);

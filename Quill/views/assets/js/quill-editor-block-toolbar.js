@@ -2,15 +2,16 @@
     'use strict';
     class QuillEditorBlockToolbar {
         #editor; #frame; #toolbar; #menu; #more; #path = null; #installed = new WeakSet();
+        #positionFrame = null;
         constructor(editor) {
             this.#editor = editor; this.#frame = document.getElementById('editor-canvas');
             editor.canvas.setSelectionToolbar((path, handle) => this.#render(path, handle));
-            editor.on('viewportchange', () => this.#position());
+            editor.on('viewportchange', () => this.#schedulePosition());
             editor.on('styleclipboardchange', () => {
                 const paste = this.#toolbar?.querySelector('[data-toolbar-action="paste-style"]');
                 if (paste) paste.disabled = this.#toolbar.hasAttribute('data-component') || !editor.hasCopiedStyle;
             });
-            document.querySelector('.editor-canvas-area').addEventListener('scroll', () => this.#position());
+            document.querySelector('.editor-canvas-area').addEventListener('scroll', () => this.#schedulePosition());
             document.addEventListener('pointerdown', () => { if (!this.#panel) { this.#closeMenu(); this.#finishText(); } });
         }
         #panel = null; #panelAbort = null; #applying = false;
@@ -128,7 +129,7 @@
                     else if (touched.size) this.#applyTextPaint(style.cssText, touched);
                     this.#closeTextPanel();
                 }), { signal });
-                container.querySelector('select, input')?.focus();
+                container.querySelector('select, input')?.focus({ preventScroll: true });
             } catch (error) { if (!signal.aborted) { message.textContent = error.message; this.#editor.reportError(error); } }
         }
         #inlineData = new Map();
@@ -300,12 +301,13 @@
                 const selection = doc.getSelection();
                 if (selection.rangeCount && this.#text.contains(selection.anchorNode) && this.#text.contains(selection.focusNode)) {
                     this.#range = selection.getRangeAt(0).cloneRange();
-                    if (!selection.isCollapsed && selection.toString().trim()) this.#showText(true);
-                    else if (selection.isCollapsed) this.#showText(false);
+                    const active = !selection.isCollapsed && !!selection.toString().trim();
+                    if (active !== this.#textMode || this.#returnToText?.hidden === false) this.#showText(active);
                 } else if (!this.#panel && !this.#toolbar?.contains(doc.activeElement)) {
-                    this.#range = null; this.#showText(false);
+                    this.#range = null;
+                    if (this.#textMode || this.#returnToText?.hidden === false) this.#showText(false);
                 }
-                this.#updateTextButtons();
+                if (this.#textMode) this.#updateTextButtons();
             });
         }
         #startText(root, selectedRange = null) {
@@ -336,7 +338,10 @@
             const after = root.childNodes[prefix.length] || null;
             text.append(...prefix); root.insertBefore(text, after); root.draggable = false; this.#text = text;
             this.#syncTextPlaceholder();
-            text.addEventListener('input', () => this.#invoke(() => { this.#syncTextPlaceholder(); this.#saveText(); }, false));
+            text.addEventListener('input', () => {
+                this.#invoke(() => { this.#syncTextPlaceholder(); this.#saveText(); }, false);
+                this.#schedulePosition();
+            });
             text.addEventListener('paste', event => { event.preventDefault(); doc.execCommand('insertText', false, event.clipboardData.getData('text/plain')); });
             text.addEventListener('drop', event => event.preventDefault());
             text.addEventListener('keydown', event => {
@@ -371,12 +376,18 @@
             const text = this.#text; if (!text) return;
             this.#text = null; this.#range = null; this.#textMode = false;
             if (text.isConnected) {
+                const root = text.parentElement;
+                const path = root.dataset.quillEditorNode;
                 text.querySelectorAll('[data-quill-editor-placeholder]').forEach(node => node.remove());
-                text.parentElement.draggable = true; text.replaceWith(...text.childNodes);
-                const refresh = () => { if (!this.#text?.isConnected) this.#editor.dispatchEvent(new Event('rendererschange')); };
-                // Let the canvas select the clicked block before rebuilding its DOM.
-                if (this.#pointerActive) text.ownerDocument.addEventListener('click', refresh, { once: true });
-                else queueMicrotask(refresh);
+                root.draggable = true; text.replaceWith(...text.childNodes);
+                const refresh = () => {
+                    if (!root.isConnected || this.#text?.isConnected) return;
+                    this.#editor.dispatchEvent(new CustomEvent('canvastextfinished', { detail: { path } }));
+                };
+                // Let the canvas select the clicked block before replacing the edited subtree.
+                if (this.#pointerActive) {
+                    text.ownerDocument.addEventListener('click', () => queueMicrotask(refresh), { capture: true, once: true });
+                } else queueMicrotask(refresh);
             }
             this.#showText(false);
         }
@@ -553,7 +564,7 @@
         #style(doc) {
             if (doc.querySelector('[data-quill-toolbar-style]')) return;
             const style = doc.createElement('style'); style.dataset.quillToolbarStyle = '';
-            style.textContent = '[data-quill-toolbar]{color-scheme:var(--editor-color-scheme);position:fixed;z-index:2147483647;display:flex;flex-wrap:wrap;align-items:center;gap:4px;padding:5px;box-sizing:border-box;border:1px solid var(--editor-line);border-radius:var(--editor-radius-md);background:var(--editor-bg);color:var(--editor-ink);box-shadow:var(--editor-shadow-lg);font:12px/1.2 var(--editor-font);transform-origin:top left}'
+            style.textContent = '[data-quill-toolbar]{color-scheme:var(--editor-color-scheme);position:fixed;z-index:2147483647;display:flex;flex-wrap:wrap;align-items:center;gap:4px;width:max-content;padding:5px;box-sizing:border-box;border:1px solid var(--editor-line);border-radius:var(--editor-radius-md);background:var(--editor-bg);color:var(--editor-ink);box-shadow:var(--editor-shadow-lg);font:12px/1.2 var(--editor-font);transform-origin:top left}'
                 + '[data-quill-toolbar][hidden],[data-quill-toolbar] [hidden]{display:none!important}'
                 + '[data-quill-toolbar] button{display:inline-flex;align-items:center;justify-content:center;gap:8px;box-sizing:border-box;flex-shrink:0;width:30px;height:30px;margin:0;padding:5px;border:0;border-radius:var(--editor-radius-sm);background:transparent;color:var(--editor-ink);font:12px/1.2 var(--editor-font);cursor:pointer}'
                 + '[data-quill-toolbar] button:hover,[data-quill-toolbar] button:focus-visible{background:var(--editor-input);color:var(--editor-accent);outline:1px solid var(--editor-accent);outline-offset:-1px}'
@@ -580,15 +591,18 @@
             if (dropdownStyles) doc.head.append(dropdownStyles.cloneNode(true));
         }
         #render(path, handle) {
+            const doc = this.#frame.contentDocument;
+            const active = doc.activeElement;
+            const focused = path === this.#path && document.activeElement === this.#frame && this.#toolbar?.contains(active) ? active : null;
             if (path !== this.#path || !this.#text?.isConnected) this.#finishText();
             this.#toolbar?.remove(); this.#toolbar = null; this.#menu = null; this.#richControls = null; this.#path = path;
             if (path === null) return;
-            const doc = this.#frame.contentDocument; this.#style(doc);
+            this.#style(doc);
             if (!this.#installed.has(doc)) {
                 this.#installed.add(doc); this.#installText(doc);
-                doc.addEventListener('scroll', () => this.#position(), true);
-                doc.addEventListener('quillresize', () => this.#position());
-                doc.defaultView.addEventListener('resize', () => this.#position());
+                doc.addEventListener('scroll', () => this.#schedulePosition(), true);
+                doc.addEventListener('quillresize', () => this.#schedulePosition());
+                doc.defaultView.addEventListener('resize', () => this.#schedulePosition());
                 doc.addEventListener('pointerdown', event => {
                     if (!event.target.closest('[data-quill-toolbar]')) {
                         this.#closeMenu();
@@ -596,7 +610,7 @@
                     }
                 });
                 doc.addEventListener('keydown', event => {
-                    if (event.key === 'Escape' && this.#menu && !this.#menu.hidden) { event.preventDefault(); this.#closeMenu(); this.#more?.focus(); }
+                    if (event.key === 'Escape' && this.#menu && !this.#menu.hidden) { event.preventDefault(); this.#closeMenu(); this.#more?.focus({ preventScroll: true }); }
                 });
             }
             const block = this.#editor.getBlock(path), element = this.#editor.canvas.getElement(path);
@@ -627,7 +641,7 @@
             }
             const parts = path.split('.'), index = Number(parts.pop()), parent = parts.join('.');
             const sectionIndex = Number(parts[0]), parentPath = parts.length > 1 ? parent : null;
-            const siblings = parentPath === null ? this.#editor.getDocument().sections[sectionIndex].blocks : this.#editor.getBlock(parentPath).children;
+            const next = this.#editor.canvas.getElement(`${parent}.${index + 1}`);
             let horizontal = false, reversed = false;
             const neighborIndex = index ? index - 1 : index + 1;
             const neighbor = this.#editor.canvas.getElement(`${parent}.${neighborIndex}`);
@@ -638,7 +652,7 @@
             }
             if (!shared) {
                 const before = this.#button(doc, 'Move before', horizontal ? (reversed ? 'arrow-right' : 'arrow-left') : (reversed ? 'arrow-down' : 'arrow-up'), () => this.#editor.state.moveSelected('up'), 'move-before'); before.disabled = index === 0;
-                const after = this.#button(doc, 'Move after', horizontal ? (reversed ? 'arrow-left' : 'arrow-right') : (reversed ? 'arrow-up' : 'arrow-down'), () => this.#editor.state.moveSelected('down'), 'move-after'); after.disabled = index === siblings.length - 1;
+                const after = this.#button(doc, 'Move after', horizontal ? (reversed ? 'arrow-left' : 'arrow-right') : (reversed ? 'arrow-up' : 'arrow-down'), () => this.#editor.state.moveSelected('down'), 'move-after'); after.disabled = !next;
                 const selectParent = this.#button(doc, 'Select parent', 'turn-up', () => this.#editor.select(parentPath), 'select-parent'); selectParent.disabled = parentPath === null;
                 toolbar.append(before, after, selectParent, this.#button(doc, 'Duplicate block', 'copy', () => this.#editor.duplicateBlock(path), 'duplicate'));
                 const tag = block.descriptor.name.toLowerCase();
@@ -662,7 +676,11 @@
             }
             const more = this.#button(doc, 'More block options', 'ellipsis-vertical', () => {
                 const open = this.#menu.hidden; this.#menu.hidden = !open; more.setAttribute('aria-expanded', String(open));
-                if (open) { this.#positionMenu(); this.#menu.querySelector('button:not(:disabled)')?.focus(); }
+                if (open) {
+                    this.#positionMenu();
+                    this.#menu.scrollTop = 0;
+                    this.#menu.querySelector('button:not(:disabled)')?.focus({ preventScroll: true });
+                }
             }, 'more');
             more.setAttribute('aria-haspopup', 'menu'); more.setAttribute('aria-expanded', 'false'); this.#more = more; toolbar.append(more);
             const menu = doc.createElement('div'); menu.id = `quill-block-options-${path.replaceAll('.', '-')}`; more.setAttribute('aria-controls', menu.id); menu.role = 'menu'; menu.className = 'quill-toolbar-menu'; menu.hidden = true;
@@ -688,7 +706,13 @@
             menu.addEventListener('keydown', event => {
                 const items = [...menu.querySelectorAll('button:not(:disabled)')]; const at = items.indexOf(doc.activeElement);
                 const index = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1 : event.key === 'ArrowDown' ? (at + 1) % items.length : event.key === 'ArrowUp' ? (at - 1 + items.length) % items.length : null;
-                if (index !== null) { event.preventDefault(); items[index].focus(); }
+                if (index === null) return;
+                event.preventDefault();
+                const item = items[index];
+                item.focus({ preventScroll: true });
+                const top = item.offsetTop, bottom = top + item.offsetHeight;
+                if (top < menu.scrollTop) menu.scrollTop = top;
+                else if (bottom > menu.scrollTop + menu.clientHeight) menu.scrollTop = bottom - menu.clientHeight;
             });
             toolbar.addEventListener('pointerdown', event => { if (event.target.closest('button:not([data-drag-path])')) event.preventDefault(); });
             toolbar.addEventListener('keydown', event => {
@@ -697,11 +721,19 @@
                 if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
                 const buttons = [...toolbar.querySelectorAll('button:not(:disabled), select, input')].filter(button => !button.closest('[hidden]'));
                 const at = buttons.indexOf(doc.activeElement); if (at < 0) return;
-                event.preventDefault(); buttons[(at + (event.key === 'ArrowRight' ? 1 : buttons.length - 1)) % buttons.length].focus();
+                event.preventDefault(); buttons[(at + (event.key === 'ArrowRight' ? 1 : buttons.length - 1)) % buttons.length].focus({ preventScroll: true });
             });
-            doc.body.append(toolbar); this.#toolbar = toolbar; this.#position();
+            doc.body.append(toolbar); this.#toolbar = toolbar;
+            if (!shared) this.#addTextControls(doc, toolbar);
+            else this.#position();
+            if (focused && !toolbar.hidden) {
+                const control = [...toolbar.querySelectorAll('button:not(:disabled), select')].find(candidate =>
+                    !candidate.closest('[hidden]') && (focused.dataset.toolbarAction
+                        ? candidate.dataset.toolbarAction === focused.dataset.toolbarAction
+                        : candidate.tagName === focused.tagName && candidate.getAttribute('aria-label') === focused.getAttribute('aria-label')));
+                (control || more).focus({ preventScroll: true });
+            }
             if (shared) return;
-            this.#addTextControls(doc, toolbar); this.#position();
             const dataDefinition = this.#editor.properties.get('Quill:connect-data');
             if (dataDefinition) this.#editor.modules.matches(dataDefinition.condition, block, this.#editor).then(matches => {
                 if (!matches || this.#toolbar !== toolbar) return;
@@ -721,6 +753,13 @@
             }).catch(error => this.#editor.reportError(error));
         }
         #closeMenu() { if (this.#menu) this.#menu.hidden = true; this.#more?.setAttribute('aria-expanded', 'false'); }
+        #schedulePosition() {
+            if (this.#positionFrame !== null) return;
+            this.#positionFrame = requestAnimationFrame(() => {
+                this.#positionFrame = null;
+                this.#position();
+            });
+        }
         #visibleBounds() {
             const scale = this.#editor.ui.viewport?.getViewport().scale || 1;
             const frame = this.#frame.getBoundingClientRect(), area = document.querySelector('.editor-canvas-area').getBoundingClientRect();
@@ -735,7 +774,6 @@
             if (toolbar.hidden) return;
             toolbar.style.transform = `scale(${1 / view.scale})`;
             toolbar.style.maxWidth = `${Math.max(40, (view.right - view.left) * view.scale - 12)}px`;
-            toolbar.style.left = '0px'; toolbar.style.top = '0px';
             const size = toolbar.getBoundingClientRect();
             const left = Math.max(view.left + gap, Math.min(bounds.left, view.right - size.width - gap));
             let top = bounds.top - size.height - gap;

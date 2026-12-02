@@ -30,7 +30,7 @@
             this.#observer = new ResizeObserver(update);
             this.#observer.observe(this.#area);
             const notify = () => {
-                editor.canvas.select(editor.selectedPath);
+                editor.canvas.select(editor.selectedPath, { refresh: true });
                 // Re-evaluate controls that depend on the iframe's computed responsive styles.
                 editor.dispatchEvent(new Event('canvasrendered'));
                 editor.dispatchEvent(new CustomEvent('viewportchange', { detail: this.getViewport() }));

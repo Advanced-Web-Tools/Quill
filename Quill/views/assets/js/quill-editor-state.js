@@ -5,7 +5,7 @@
     const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
     const voidTags = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
 
-    function validateBlock(block, path, depth = 0) {
+    function validateBlock(block, path, depth = 0, recursive = true) {
         if (depth >= 128) throw new Error(`${path}: Maximum block depth exceeded.`);
         if (!isObject(block) || !isObject(block.descriptor)) throw new Error(`${path}: Missing block descriptor.`);
         if (block._quill?.animations !== undefined) window.QuillAnimations.validateBindings(block._quill.animations);
@@ -28,7 +28,7 @@
         if (['script', 'style'].includes(tag) && (block.content !== '' || block.children.length)) {
             throw new Error(`${path}: Text or children inside ${tag} are unsupported.`);
         }
-        block.children.forEach((child, index) => validateBlock(child, `${path}/children/${index}`, depth + 1));
+        if (recursive) block.children.forEach((child, index) => validateBlock(child, `${path}/children/${index}`, depth + 1));
     }
 
     // These identities belong to Quill additions, never to provider matching.
@@ -151,6 +151,7 @@
         #componentPreviews = new Map();
         #editorType;
         #sourceBound;
+        #canUpdateContent = false;
         #isolatedSession = null;
 
         constructor(document, { type = 'page', sourceBound = false } = {}) {
@@ -158,7 +159,10 @@
             this.#editorType = type; this.#sourceBound = sourceBound;
             validateDocument(document);
             this.#document = copy(document);
-            if (!this.#sourceBound) this.#document.sections.forEach(section => historyIdentities(section.blocks));
+            if (!this.#sourceBound) {
+                this.#document.sections.forEach(section => historyIdentities(section.blocks));
+                this.#canUpdateContent = true;
+            }
         }
 
         setAnimationBindings(path, bindings) {
@@ -308,7 +312,10 @@
         refreshComponents(entries) {
             if (this.#isolatedSession) return;
             for (const { info, document } of entries) this.#componentPreviews.set(info.id, { info: copy(info), document: copy(document) });
-            if (this.#hydrateComponents(this.#document)) this.dispatchEvent(new Event('componentrefresh'));
+            if (this.#hydrateComponents(this.#document)) {
+                this.#canUpdateContent = false;
+                this.dispatchEvent(new Event('componentrefresh'));
+            }
         }
         #hydrateComponents(document) {
             let changed = false;
@@ -339,6 +346,18 @@
 
         updateBlock(path, changes, source = 'properties', settings = null) {
             this.assertEditable(path);
+            const current = findBlock(this.#document, path);
+            const contentOnly = !settings && changes.content !== undefined
+                && Object.keys(changes).every(key => key === 'content' || key === 'children')
+                && (changes.children === undefined || JSON.stringify(changes.children) === JSON.stringify(current.children));
+            // Plain text leaves child paths and identities intact.
+            if (source === 'canvas' && contentOnly && this.#canUpdateContent && !this.#document.settings?.animation_bindings?.length) {
+                if (changes.content === current.content) return;
+                validateBlock({ ...current, content: changes.content }, path, 0, false);
+                current.content = changes.content;
+                this.#blockChanged(source, path, contentOnly);
+                return;
+            }
             const candidate = copy(this.#document);
             const animationReferences = animationTargets(candidate);
             if (settings) candidate.settings = { ...(candidate.settings || {}), ...copy(settings) };
@@ -385,11 +404,16 @@
             // Validate the complete candidate before committing so an invalid edit leaves state intact.
             remapAnimations(candidate, animationReferences);
             this.#validateDocument(candidate);
+            this.#canUpdateContent = true;
             if (JSON.stringify(candidate) === JSON.stringify(this.#document)) return;
             this.#document = candidate;
+            this.#blockChanged(source, path, contentOnly);
+        }
+
+        #blockChanged(source, path, contentOnly) {
             this.#dirty = true;
             this.#revision++;
-            this.dispatchEvent(new CustomEvent('change', { detail: { source, path } }));
+            this.dispatchEvent(new CustomEvent('change', { detail: { source, path, contentOnly } }));
         }
 
         updateSettings(changes) {
@@ -580,6 +604,7 @@
             if (selectedPath !== null) findBlock(document, selectedPath);
             this.#document = copy(document);
             this.#hydrateComponents(this.#document);
+            this.#canUpdateContent = false;
             this.#selectedPath = componentRoot(this.#document, selectedPath) || selectedPath;
             this.#dirty = true;
             this.#revision++;

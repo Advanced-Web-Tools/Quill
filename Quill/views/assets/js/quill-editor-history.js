@@ -7,8 +7,9 @@
             for (const name of ['input', 'change']) document.addEventListener(name, event => {
                 const target = event.target;
                 if (!target.matches?.('input:not([type=checkbox]):not([type=radio]), textarea, [contenteditable]')) return;
-                this.#pendingInput = target;
-                queueMicrotask(() => { if (this.#pendingInput === target) this.#pendingInput = null; });
+                this.#pendingInput = event;
+                // A browser can run microtasks between capture and the input's own handler.
+                setTimeout(() => { if (this.#pendingInput === event) this.#pendingInput = null; }, 0);
             }, true);
             document.addEventListener('focusout', () => { this.#group = null; }, true);
         }
@@ -22,7 +23,9 @@
             this.#watch(document);
             state.addEventListener('saved', () => { this.#group = null; });
             state.addEventListener('change', event => {
-                const target = this.#pendingInput, time = performance.now();
+                const input = this.#pendingInput;
+                const target = input && input.eventPhase !== Event.NONE ? input.target : null;
+                const time = performance.now();
                 const source = event.detail?.source, path = event.detail?.path;
                 const editable = target && ['properties', 'canvas', 'page-settings'].includes(source);
                 const group = this.#group;
