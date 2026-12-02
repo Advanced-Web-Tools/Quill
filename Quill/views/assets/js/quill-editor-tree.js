@@ -9,12 +9,19 @@
             const abort = new AbortController();
             const buttons = new Map();
             let selectedButton = null;
-            function label(block) {
+            function label(block, path) {
                 const hidden = Object.hasOwn(block.attributes, 'hidden') && block.attributes.hidden !== false && block.attributes.hidden !== null;
-                const name = (block._quill?.component?.name || block._quill?.editor?.label || block.descriptor.name) + (hidden ? ' (hidden)' : '');
-                if (block._quill?.component) return name;
+                const name = state.getBlockLabel(path, block);
+                const title = name + (hidden ? ' (hidden)' : '');
+                if (block._quill?.component) return title;
                 const text = block.content.trim().replace(/\s+/g, ' ');
-                return text ? `${name} · ${text.slice(0, 45)}` : name;
+                return text && text !== name ? `${title} · ${text.slice(0, 45)}` : title;
+            }
+
+            function updateLabel(button, block, path) {
+                if (!button) return;
+                button.title = label(block, path);
+                button.querySelector('.editor-tree-label').textContent = button.title;
             }
 
             function blockList(blocks, parentPath) {
@@ -79,7 +86,7 @@
                 button.className = 'editor-tree-select';
                 button.dataset.path = path;
                 button.setAttribute('aria-current', String(state.selectedPath === path));
-                button.title = label(block);
+                button.title = label(block, path);
                 buttons.set(path, button);
                 const text = document.createElement('span');
                 text.className = 'editor-tree-label';
@@ -186,8 +193,18 @@
 
                 const block = state.getBlock(path);
                 if (contentOnly || previousAttributes) {
-                    button.title = label(block);
-                    button.querySelector('.editor-tree-label').textContent = button.title;
+                    updateLabel(button, block, path);
+                    if (previousAttributes && previousAttributes['data-quill-carousel'] !== block.attributes['data-quill-carousel']) {
+                        block.children.forEach((tracks, index) => {
+                            if (!Object.hasOwn(tracks.attributes, 'data-quill-carousel-tracks')) return;
+                            const trackPath = `${path}.${index}`;
+                            updateLabel(buttons.get(trackPath), tracks, trackPath);
+                            tracks.children.forEach((lane, index) => {
+                                const lanePath = `${trackPath}.${index}`;
+                                updateLabel(buttons.get(lanePath), lane, lanePath);
+                            });
+                        });
+                    }
                     return;
                 }
 

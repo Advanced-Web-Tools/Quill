@@ -79,6 +79,13 @@ final class QuillBlockConverter
         if (($input->definition_key ?? '') === 'Quill:icon' || !empty($attributes['data-quill-icon'])) {
             $context->collectAssets((object) ['assets' => (object) ['styles' => [\Quill\services\icons\FontAwesome::STYLESHEET]]], $path);
         }
+        if (in_array($attributes['data-quill-carousel'] ?? null, ['horizontal', 'vertical'], true)) {
+            $assetBase = '/awt_packages/Quill/views/assets/';
+            $context->collectAssets((object) ['assets' => (object) [
+                'styles' => [$assetBase . 'css/quill-carousel.css'],
+                'scripts' => [$assetBase . 'js/quill-carousel.js'],
+            ]], $path);
+        }
         $content = ConversionInput::field($input, 'content', '');
         $children = ConversionInput::orderedList(ConversionInput::field($input, 'children', []), $path . '/children');
         if (!is_string($content)) throw ConversionException::at($path . '/content', 'Content must be a string.');
