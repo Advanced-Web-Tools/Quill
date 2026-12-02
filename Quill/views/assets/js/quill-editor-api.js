@@ -66,6 +66,7 @@
             const assets = { styles: new Set(doc.assets?.styles || []), scripts: new Set(doc.assets?.scripts || []) };
             const visit = blocks => blocks.forEach(block => {
                 if (block._quill?.definition_key === 'Quill:icon' || block.attributes?.['data-quill-icon']) assets.styles.add('https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.7.2/css/all.min.css');
+                if (block.attributes?.['data-quill-carousel']) assets.styles.add('/awt_packages/Quill/views/assets/css/quill-carousel.css');
                 for (const type of ['styles', 'scripts']) for (const url of block._quill?.component?.assets?.[type] || []) assets[type].add(url);
                 visit(block.children);
             });

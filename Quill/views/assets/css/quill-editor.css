@@ -982,3 +982,20 @@ dialog :is(.editor-action-entry, .editor-action-step, .editor-action-node, .edit
 
 .editor-component-provider { grid-column: 1 / -1; min-width: 0; margin: 0; }
 .editor-component-provider > summary { padding: 10px 2px; text-transform: none; letter-spacing: normal; }
+
+.editor-carousel-add {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    box-sizing: border-box;
+    width: 100%;
+    margin-top: 10px;
+    padding: 8px 10px;
+    border: 1px solid transparent;
+    border-radius: var(--editor-radius-sm);
+    background: transparent;
+    color: var(--editor-ink);
+    text-align: start;
+    cursor: pointer;
+}
+.editor-carousel-add:hover { border-color: var(--editor-line); background: var(--editor-input); }

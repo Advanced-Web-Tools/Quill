@@ -90,14 +90,44 @@ final class DefaultEditorDefinitions implements \event\interfaces\IEventListener
             }
             $blocks->add(new BlockDefinition('Quill:' . $key, $name, $icon, $description, $block, 'Layout'));
         }
+        $carousel = new URPCBlock(new URPCBlockDescriptor('section'));
+        $carousel->setBlockAttributes([
+            'data-quill-carousel' => 'horizontal',
+            'data-quill-carousel-playback' => 'manual',
+            'data-quill-carousel-buttons' => 'on',
+            'aria-label' => 'Carousel',
+        ]);
+        $tracks = new URPCBlock(new URPCBlockDescriptor('div'));
+        $tracks->setBlockAttributes(['data-quill-carousel-tracks' => true]);
+        $lane = new URPCBlock(new URPCBlockDescriptor('div'));
+        $lane->setBlockAttributes(['data-quill-carousel-lane' => true]);
+        for ($index = 1; $index <= 3; $index++) {
+            $slide = new URPCBlock(new URPCBlockDescriptor('div'));
+            $slide->setBlockAttributes(['data-quill-carousel-slide' => true]);
+            $slide->setBlockContent('Slide ' . $index);
+            $lane->addBlockChild($slide);
+        }
+        $tracks->addBlockChild($lane);
+        $carousel->addBlockChild($tracks);
+        $navigation = new URPCBlock(new URPCBlockDescriptor('div'));
+        $navigation->setBlockAttributes(['data-quill-carousel-nav' => true]);
+        foreach (['previous' => 'Previous', 'next' => 'Next', 'pause' => 'Pause autoplay'] as $action => $label) {
+            $button = new URPCBlock(new URPCBlockDescriptor('button'));
+            $button->setBlockAttributes(['type' => 'button', 'data-quill-carousel-action' => $action]);
+            $button->setBlockContent($label);
+            $navigation->addBlockChild($button);
+        }
+        $carousel->addBlockChild($navigation);
+        $blocks->add(new BlockDefinition('Quill:carousel', 'Carousel', 'fa-solid fa-panorama', 'Scroll content across one or more rows or columns', $carousel, 'Layout'));
     }
 
     private function registerProperties(PropertyRegistry $properties): void
     {
         $base = rtrim($this->assetBase, '/') . '/js/editor/properties/';
-        foreach (['layout' => 'Layout', 'style' => 'Appearance', 'text' => 'Typography', 'heading' => 'Heading', 'list' => 'List', 'table' => 'Table', 'image' => 'Image', 'video' => 'Video', 'icon' => 'Icon', 'link' => 'Link', 'clickable' => 'Interactions', 'display' => 'Position', 'motion' => 'Motion', 'connect-data' => 'Connect data', 'advanced' => 'Advanced'] as $key => $label) {
+        foreach (['layout' => 'Layout', 'carousel' => 'Carousel', 'style' => 'Appearance', 'text' => 'Typography', 'heading' => 'Heading', 'list' => 'List', 'table' => 'Table', 'image' => 'Image', 'video' => 'Video', 'icon' => 'Icon', 'link' => 'Link', 'clickable' => 'Interactions', 'display' => 'Position', 'motion' => 'Motion', 'connect-data' => 'Connect data', 'advanced' => 'Advanced'] as $key => $label) {
             $properties->add(new PropertyDefinition('Quill:' . $key, $key, [$base . $key . '.js'], $base . 'conditions/' . $key . '.js', $label, match ($key) {
                 'display' => 'fa-solid fa-table-cells-large', 'layout' => 'fa-solid fa-layer-group',
+                'carousel' => 'fa-solid fa-panorama',
                 'style' => 'fa-solid fa-palette', 'text' => 'fa-solid fa-font', 'motion' => 'fa-solid fa-wand-magic-sparkles',
                 'heading' => 'fa-solid fa-heading', 'list' => 'fa-solid fa-list-ul', 'table' => 'fa-solid fa-table',
                 'clickable' => 'fa-solid fa-hand-pointer', 'icon' => 'fa-solid fa-icons',

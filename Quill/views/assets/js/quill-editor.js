@@ -151,7 +151,7 @@
                 for (let length = 2; length <= parts.length; length++) {
                     const path = parts.slice(0, length).join('.');
                     const button = document.createElement('button'); button.type = 'button';
-                    button.textContent = state.getBlock(path)._quill?.component?.name || state.getBlock(path)._quill?.editor?.label || state.getBlock(path).descriptor.name;
+                    button.textContent = state.getBlockLabel(path);
                     button.addEventListener('click', () => state.select(path));
                     if (length > 2) {
                         const chevron = document.createElement('i'); chevron.className = 'fa-solid fa-chevron-right'; chevron.setAttribute('aria-hidden', 'true'); breadcrumb.append(chevron);

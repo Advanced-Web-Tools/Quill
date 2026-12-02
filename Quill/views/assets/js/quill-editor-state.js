@@ -345,6 +345,32 @@
             const block = findBlock(this.#document, path);
             return copy(includeChildren ? block : { ...block, children: [] });
         }
+        getBlockLabel(path, block = findBlock(this.#document, path)) {
+            const { attributes, descriptor, _quill: metadata } = block;
+            if (metadata?.component?.name) return metadata.component.name;
+            const label = metadata?.editor?.label;
+            if (label && label !== descriptor.name) return label;
+
+            if (Object.hasOwn(attributes, 'data-quill-carousel')) return 'Carousel';
+            if (Object.hasOwn(attributes, 'data-quill-carousel-nav')) return 'Carousel navigation';
+            const action = attributes['data-quill-carousel-action'];
+            if (action === 'previous') return 'Previous slide button';
+            if (action === 'next') return 'Next slide button';
+            if (action === 'pause') return 'Pause autoplay button';
+
+            const slide = Object.hasOwn(attributes, 'data-quill-carousel-slide');
+            const lane = Object.hasOwn(attributes, 'data-quill-carousel-lane');
+            if (!slide && !lane && !Object.hasOwn(attributes, 'data-quill-carousel-tracks')) return label || descriptor.name;
+            const parts = path.split('.');
+            const index = Number(parts.at(-1)) + 1;
+            if (slide) return `Slide ${index}`;
+            for (let depth = parts.length - 1; depth >= 2; depth--) {
+                const orientation = findBlock(this.#document, parts.slice(0, depth).join('.')).attributes['data-quill-carousel'];
+                if (orientation === 'vertical') return lane ? `Carousel column ${index}` : 'Carousel columns';
+                if (orientation === 'horizontal') break;
+            }
+            return lane ? `Carousel row ${index}` : 'Carousel rows';
+        }
         getBreakpoints() { return copy(this.#document.settings?.breakpoints || defaultBreakpoints); }
         getSettings() { return copy(this.#document.settings || {}); }
 

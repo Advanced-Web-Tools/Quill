@@ -525,10 +525,13 @@
             this.#closeMenu();
             const input = label.ownerDocument.createElement('input');
             const original = this.#editor.getBlock(path);
+            const displayName = this.#editor.state.getBlockLabel(path);
+            const stored = original.editor?.label || '';
+            const current = stored === original.descriptor.name && displayName !== stored ? '' : stored;
             input.type = 'text'; input.maxLength = 120; input.dataset.toolbarAction = 'block-name';
             input.setAttribute('aria-label', 'Block name');
             input.title = 'Enter to save · Escape to cancel · Clear to use default name';
-            input.value = original.editor?.label || ''; input.placeholder = original.descriptor.name;
+            input.value = current; input.placeholder = current ? original.descriptor.name : displayName;
             const field = label.ownerDocument.createElement('span');
             field.className = 'quill-toolbar-label quill-toolbar-name-editor';
             field.append(label.querySelector('i').cloneNode(true), input);
@@ -538,7 +541,7 @@
                 finished = true;
                 field.replaceWith(label);
                 if (focus) label.focus({ preventScroll: true });
-                if (save && input.value.trim() !== (original.editor?.label || '')) this.#invoke(() => {
+                if (save && input.value.trim() !== current) this.#invoke(() => {
                     const block = this.#editor.state.getBlock(path);
                     const metadata = { ...block._quill, editor: { ...block._quill?.editor } };
                     const name = input.value.trim();
@@ -629,7 +632,7 @@
                 label.setAttribute('aria-label', 'Rename block');
                 label.addEventListener('click', () => this.#editName(label, path));
             }
-            const name = block.editor?.label || block.descriptor.name;
+            const name = this.#editor.state.getBlockLabel(path);
             const icon = doc.createElement('i');
             const fallback = { video: 'video', img: 'image', p: 'paragraph', button: 'hand-pointer', a: 'link', section: 'layer-group', div: 'square' };
             const registered = this.#editor.blocks.get(block.definition_key)?.icon;
