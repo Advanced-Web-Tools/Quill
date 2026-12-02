@@ -4,6 +4,7 @@ const presentations = {
     'font-style': { normal: ['Upright', 'font'], italic: ['Italic', 'italic'], oblique: ['Oblique', 'italic'] },
     'text-decoration-line': { none: ['None', 'font'], underline: ['Underline', 'underline'], overline: ['Line above', 'arrow-up'], 'line-through': ['Strike', 'strikethrough'] },
     'background-size': { auto: ['Original', 'expand'], cover: ['Fill', 'arrows-up-down-left-right'], contain: ['Fit', 'compress'] },
+    'object-fit': { cover: ['Cover', 'crop-simple'], contain: ['Contain', 'compress'], fill: ['Fill', 'arrows-up-down-left-right'], none: ['None', 'image'], 'scale-down': ['Scale down', 'down-left-and-up-right-to-center'] },
 };
 
 export function segmentedControl(property, options, onChange, signal, title) {

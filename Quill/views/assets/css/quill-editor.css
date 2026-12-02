@@ -165,7 +165,7 @@ summary::-webkit-details-marker { display: none; }
 .editor-segmented > button[aria-pressed=true] { background: var(--editor-bg); border-color: var(--editor-line); color: var(--editor-ink); }
 .editor-segmented > button i { font-size: var(--editor-text-sm); }
 :is(#editor-properties, #editor-page-styling, #studio-properties) .editor-segment-more { width: auto; flex: 0 1 62px; min-height: 28px; font-size: var(--editor-text-caption); padding: 3px; }
-.editor-background-position .editor-segmented { display: grid; grid-template-columns: repeat(3, 1fr); }
+:is(.editor-background-position, .editor-object-fit) .editor-segmented { display: grid; grid-template-columns: repeat(3, 1fr); }
 .editor-background-offsets { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
 .editor-background-offsets .editor-dimension { width: 100px; margin-top: 10px; }
 .editor-background-image { display: flex; align-items: center; justify-content: end; gap: 4px; }
