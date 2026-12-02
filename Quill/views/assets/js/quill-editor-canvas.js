@@ -514,7 +514,7 @@
             this.#renderContext = previewContext(css, documentState.settings);
         }
 
-        async updateBlock(documentState, css, assets, selectedPath, path) {
+        async updateBlock(documentState, css, assets, selectedPath, path, { refreshSelection = true } = {}) {
             await this.#ready;
             const current = this.getElement(path);
             if (!current?.isConnected || !this.#baseStyles?.isConnected || this.#cancelResize
@@ -545,7 +545,7 @@
             this.#writeBaseStyles();
             if (JSON.stringify(this.#previewAssets) !== JSON.stringify(assets)) this.#syncAssets(assets);
             restoreScroll();
-            this.select(selectedPath, { refresh: true });
+            this.select(selectedPath, { refresh: refreshSelection });
             document.dispatchEvent(new Event('quillresize'));
             return true;
         }
@@ -682,6 +682,23 @@
                 this.#positionComponents();
                 this.#frame.contentDocument.dispatchEvent(new Event('quillstylechange'));
             });
+        }
+
+        preserveScroll(element, update) {
+            const restore = this.#captureScroll(false);
+            const ancestors = [];
+            for (let node = element; node; node = node.parentElement) {
+                if (node.scrollTop || node.scrollLeft) ancestors.push([node, node.scrollTop, node.scrollLeft]);
+            }
+            try { update(); }
+            finally {
+                for (const [node, top, left] of ancestors) {
+                    if (!node.isConnected) continue;
+                    if (node.scrollTop !== top) node.scrollTop = top;
+                    if (node.scrollLeft !== left) node.scrollLeft = left;
+                }
+                restore();
+            }
         }
 
         #captureScroll(preserveBlocks) {
