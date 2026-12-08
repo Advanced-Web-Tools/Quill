@@ -14,6 +14,7 @@
     --editor-on-accent: #102d20;
     --editor-selection: #78b6ff;
     --editor-component: #c0a5ff;
+    --editor-on-component: #242628;
     --editor-warning: #efc277;
     --editor-error: #ff9da7;
     --editor-success: #79d7a6;
@@ -62,6 +63,7 @@
         --editor-on-accent: #ffffff;
         --editor-selection: #1669ba;
         --editor-component: #7851b8;
+        --editor-on-component: #ffffff;
         --editor-warning: #936015;
         --editor-error: #b63748;
         --editor-success: #16764e;
@@ -92,6 +94,7 @@
         --editor-on-accent: #ffffff;
         --editor-selection: #1669ba;
         --editor-component: #7851b8;
+        --editor-on-component: #ffffff;
         --editor-warning: #936015;
         --editor-error: #b63748;
         --editor-success: #16764e;
