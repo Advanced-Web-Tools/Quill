@@ -935,8 +935,9 @@ dialog :is(.editor-action-entry, .editor-action-step, .editor-action-node, .edit
 .editor-block-grid button > .editor-resource-provider { margin-top: 5px; }
 .editor-palette-collection > .editor-resource-provider { grid-column: 1 / -1; }
 
-#editor-component-edit > :is(a, button) { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: var(--editor-control-height, 36px); padding: 8px 12px; border: 1px solid var(--editor-component); border-radius: var(--editor-radius-sm); background: var(--editor-input); color: var(--editor-ink); font: inherit; font-weight: var(--editor-weight-medium); text-decoration: none; }
-#editor-component-edit > :is(a, button):hover { background: var(--editor-bg); }
+#editor-component-edit > :is(a, button) { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: var(--editor-control-height, 36px); padding: 8px 12px; border: 1px solid var(--editor-component); border-radius: var(--editor-radius-sm); background-color: var(--editor-component); color: var(--editor-on-component); font: inherit; font-weight: var(--editor-weight-medium); text-decoration: none; transition: background-color 0.2s ease-in-out, color 0.2s ease-in-out; }
+#editor-component-edit > :is(a, button):hover { background-color: var(--editor-on-component); color: var(--editor-component); }
+#editor-component-edit + .editor-animation-active { margin-top: var(--editor-space-3); }
 
 .editor-block-grid > .editor-block-category { grid-column: 1 / -1; min-width: 0; }
 
