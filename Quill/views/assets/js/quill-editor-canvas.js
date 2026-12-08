@@ -48,6 +48,7 @@
         #previewAssets = null;
         #styleFrame = null;
         #renderContext = null;
+        #compiledCss = null;
         #styleState = null;
         setStyleState(state) {
             this.#styleState = state;
@@ -168,7 +169,7 @@
             this.#frame = frame;
             this.#onSelect = onSelect;
             this.#onTextChange = onTextChange;
-            this.#installBlockDragging(frame.ownerDocument, target => target.closest('.editor-tree-row[draggable="true"]'));
+            this.#installBlockDragging(frame.ownerDocument, event => event.target.closest('.editor-tree-row[draggable="true"]'));
             this.#ready = new Promise(resolve => frame.addEventListener('load', () => {
                 const document = frame.contentDocument;
                 document.addEventListener('click', event => {
@@ -189,17 +190,22 @@
                     while (element && !this.#paths.has(element)) element = element.parentElement;
                     return element;
                 };
-                this.#installBlockDragging(document, target => {
+                this.#installBlockDragging(document, event => {
+                    const target = event.target;
                     if (this.picking || target.closest('[contenteditable], [data-quill-resizer], [data-quill-inserter]')) return null;
-                    const source = target.closest('[draggable="true"]');
-                    return this.#paths.has(source) ? source : null;
+                    const handle = target.closest('[data-drag-path], [data-quill-component-outline]');
+                    if (handle && this.#paths.has(handle)) return handle;
+                    const element = nodeFor(target);
+                    if (!element || element.closest('[data-quill-component], [data-quill-toolbar]')) return null;
+                    // Leave text gestures to the browser and use pointer dragging on the rest of the block.
+                    return this.#pointerOverText(event, element) ? null : element;
                 });
                 const clearDrop = () => {
                     document.querySelectorAll('[data-quill-drop]').forEach(element => element.removeAttribute('data-quill-drop'));
                     document.body.removeAttribute('data-quill-main-drop');
                 };
                 document.addEventListener('dragstart', event => {
-                    if (event.target.closest('[contenteditable]') || (event.target.closest('[data-quill-toolbar]') && !event.target.closest('[data-drag-path]'))) { event.preventDefault(); return; }
+                    if (event.isTrusted || event.target.closest('[contenteditable]') || (event.target.closest('[data-quill-toolbar]') && !event.target.closest('[data-drag-path]'))) { event.preventDefault(); return; }
                     const element = nodeFor(event.target); if (!element) return;
                     event.stopPropagation();
                     const path = this.#paths.get(element);
@@ -270,6 +276,17 @@
                 + '</head><body></body></html>';
         }
 
+        #pointerOverText(event, element) {
+            const document = element.ownerDocument;
+            const { clientX: x, clientY: y } = event;
+            const caret = document.caretPositionFromPoint?.(x, y);
+            const node = caret?.offsetNode || document.caretRangeFromPoint?.(x, y)?.startContainer;
+            if (node?.nodeType !== 3 || !element.contains(node)) return false;
+            const range = document.createRange();
+            range.selectNodeContents(node);
+            return [...range.getClientRects()].some(rect => x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom);
+        }
+
         #installBlockDragging(document, sourceFor) {
             const owner = this.#frame.ownerDocument;
             const root = document.documentElement;
@@ -286,7 +303,7 @@
 
             document.addEventListener('pointerdown', event => {
                 if (event.button !== 0 || !event.isPrimary || tracking) return;
-                const source = sourceFor(event.target);
+                const source = sourceFor(event);
                 if (!source) return;
                 const { pointerId, clientX, clientY } = event;
                 const listeners = new AbortController();
@@ -408,7 +425,6 @@
             text.dataset.quillEditorText = '';
             text.style.display = 'inline';
             text.style.whiteSpace = 'pre-wrap';
-            element.draggable = false;
             text.contentEditable = 'plaintext-only';
             text.setAttribute('role', 'textbox');
             text.setAttribute('aria-label', `Edit ${element.tagName.toLowerCase()} text`);
@@ -424,7 +440,7 @@
             text.addEventListener('keydown', event => {
                 if (event.key === 'Escape') { event.preventDefault(); text.blur(); }
             });
-            text.addEventListener('blur', () => { element.draggable = true; text.replaceWith(document.createTextNode(text.innerText)); this.#positionResizer(); }, { once: true });
+            text.addEventListener('blur', () => { text.replaceWith(document.createTextNode(text.innerText)); this.#positionResizer(); }, { once: true });
             text.focus({ preventScroll: true });
             const selection = document.getSelection();
             selection.selectAllChildren(text);
@@ -442,6 +458,28 @@
             const mainDrop = this.#frame.ownerDocument.getElementById('editor-main-drop');
             if (mainDrop && this.#mainSection !== null) mainDrop.textContent = `Drop into ${documentState.sections[Number(this.#mainSection)].name}`;
             this.#cleanups.forEach(cleanup => cleanup()); this.#cleanups.clear();
+            if (this.#compiledCss !== css || !this.#baseStyles?.isConnected) this.#installStyles(document, css);
+            this.#syncAssets(assets);
+            this.#nodes.clear();
+            this.#paths = new WeakMap();
+            this.#baseRules.clear();
+            this.#breakpoints = documentState.settings?.breakpoints || defaultBreakpoints;
+            const fragment = document.createDocumentFragment();
+            documentState.sections.forEach((section, sectionIndex) => {
+                section.blocks.forEach((block, index) => fragment.append(this.#createBlock(block, `${sectionIndex}.${index}`, document)));
+            });
+            this.#writeBaseStyles();
+            this.#setBodyStyles(documentState.settings?.styles);
+            document.body.replaceChildren(fragment);
+            this.setStyleState(this.#styleState);
+            this.#componentObserver = new ResizeObserver(() => { this.#positionComponents(); document.dispatchEvent(new Event('quillresize')); });
+            for (const [path] of this.#components) this.#mountComponentOutline(path);
+            this.select(selectedPath, { refresh: true });
+            restoreScroll();
+            this.#renderContext = previewContext(css, documentState.settings);
+        }
+
+        #installStyles(document, css) {
             document.head.querySelectorAll('style, link').forEach(element => element.remove());
             this.#assetLinks.clear();
             // Reuse only editor tokens; document styles and native color-scheme stay independent.
@@ -452,7 +490,7 @@
             scopedStyles.textContent = css;
             document.head.append(scopedStyles);
             this.#assetEnd = designTokens || scopedStyles;
-            this.#syncAssets(assets);
+            this.#compiledCss = css;
             // Base declarations come from current state; keep existing responsive rules and their order.
             const sheet = scopedStyles.sheet;
             const clearGeneratedRules = rules => {
@@ -464,7 +502,7 @@
             };
             clearGeneratedRules(sheet);
             const editorStyles = document.createElement('style');
-            editorStyles.textContent = 'body{margin:0;min-height:100vh;box-sizing:border-box;font-family:system-ui,sans-serif;color:#24283a;overflow-wrap:anywhere}'
+            editorStyles.textContent = 'html{overflow-anchor:none}body{margin:0;min-height:100vh;box-sizing:border-box;font-family:system-ui,sans-serif;color:#24283a;overflow-wrap:anywhere}'
                 + 'body[data-quill-main-drop]{outline:2px dashed var(--editor-accent);outline-offset:-3px}'
                 + '[data-quill-editor-node]{min-height:12px;cursor:default}'
                 + '[data-quill-editor-empty]:empty{min-height:72px;min-width:44px;outline:1px dashed #8d9b96;outline-offset:-1px}'
@@ -493,25 +531,8 @@
             document.head.append(editorStyles);
             const icons = document.createElement('link'); icons.rel = 'stylesheet';
             icons.href = 'https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.7.2/css/all.min.css'; document.head.append(icons);
-            this.#nodes.clear();
-            this.#paths = new WeakMap();
-            this.#baseRules.clear();
-            this.#breakpoints = documentState.settings?.breakpoints || defaultBreakpoints;
-            const fragment = document.createDocumentFragment();
-            documentState.sections.forEach((section, sectionIndex) => {
-                section.blocks.forEach((block, index) => fragment.append(this.#createBlock(block, `${sectionIndex}.${index}`, document)));
-            });
             this.#baseStyles = document.createElement('style');
             document.head.append(this.#baseStyles);
-            this.#writeBaseStyles();
-            this.#setBodyStyles(documentState.settings?.styles);
-            document.body.replaceChildren(fragment);
-            this.setStyleState(this.#styleState);
-            this.#componentObserver = new ResizeObserver(() => { this.#positionComponents(); document.dispatchEvent(new Event('quillresize')); });
-            for (const [path] of this.#components) this.#mountComponentOutline(path);
-            restoreScroll();
-            this.select(selectedPath, { refresh: true });
-            this.#renderContext = previewContext(css, documentState.settings);
         }
 
         async updateBlock(documentState, css, assets, selectedPath, path, { refreshSelection = true } = {}) {
@@ -544,8 +565,8 @@
             for (const [key, outline] of this.#components) if (!outline && within(key)) this.#mountComponentOutline(key);
             this.#writeBaseStyles();
             if (JSON.stringify(this.#previewAssets) !== JSON.stringify(assets)) this.#syncAssets(assets);
-            restoreScroll();
             this.select(selectedPath, { refresh: refreshSelection });
+            restoreScroll();
             document.dispatchEvent(new Event('quillresize'));
             return true;
         }
@@ -720,11 +741,11 @@
                     element.scrollLeft = left;
                     if (element.scrollTop || element.scrollLeft) this.#scrolledBlocks.add(element);
                 }
-                preview.scrollTop = scrollTop;
-                preview.scrollLeft = scrollLeft;
-                if (area) {
-                    area.scrollTop = areaTop;
-                    area.scrollLeft = areaLeft;
+                if (preview.scrollTop !== scrollTop || preview.scrollLeft !== scrollLeft) {
+                    preview.scrollTo({ top: scrollTop, left: scrollLeft, behavior: 'instant' });
+                }
+                if (area && (area.scrollTop !== areaTop || area.scrollLeft !== areaLeft)) {
+                    area.scrollTo({ top: areaTop, left: areaLeft, behavior: 'instant' });
                 }
             };
         }
@@ -754,7 +775,7 @@
                 }
                 if (!lockedRoot) this.#components.set(path, null);
             }
-            element.draggable = !componentRoot;
+            if (tag === 'a' || tag === 'img') element.draggable = false;
             element.setAttribute('data-quill-editor-node', path);
             this.#elementBreakpoints.set(element, breakpoints);
             this.#paths.set(element, componentRoot || path);
