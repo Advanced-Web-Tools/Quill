@@ -53,17 +53,23 @@
                     }
                     const leaf = shared || ['area','base','br','col','embed','hr','img','input','link','meta','param','source','track','wbr','script','style'].includes(block.descriptor.name.toLowerCase());
                     row.dataset.drop = ratio < .25 ? 'before' : (ratio > .75 ? 'after' : leaf ? (ratio < .5 ? 'before' : 'after') : 'inside');
+                    event.dataTransfer.dropEffect = 'move';
                 });
-                row.addEventListener('dragleave', () => { delete row.dataset.drop; });
+                row.addEventListener('dragleave', event => {
+                    if (!row.contains(event.relatedTarget)) delete row.dataset.drop;
+                });
                 row.addEventListener('drop', event => {
                     event.preventDefault();
                     event.stopPropagation();
+                    const position = row.dataset.drop;
+                    delete row.dataset.drop;
                     try {
                         const source = event.dataTransfer.getData('application/x-quill-block');
-                        if (row.dataset.drop === 'invalid') return;
-                        if (source) { collapsed.clear(); state.moveBlock(source, path, row.dataset.drop || 'inside'); }
+                        if (source && position && position !== 'invalid') {
+                            collapsed.clear();
+                            state.moveBlock(source, path, position);
+                        }
                     } catch (error) { showError(error); }
-                    delete row.dataset.drop;
                 });
                 const disclosure = document.createElement(block.children.length && !shared ? 'button' : 'span');
                 disclosure.className = 'editor-tree-toggle';

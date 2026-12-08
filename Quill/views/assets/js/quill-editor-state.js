@@ -349,7 +349,7 @@
             const { attributes, descriptor, _quill: metadata } = block;
             if (metadata?.component?.name) return metadata.component.name;
             const label = metadata?.editor?.label;
-            if (label && label !== descriptor.name) return label;
+            if (label && (label !== descriptor.name || descriptor.name.toLowerCase() === 'header')) return label;
 
             if (Object.hasOwn(attributes, 'data-quill-carousel')) return 'Carousel';
             if (Object.hasOwn(attributes, 'data-quill-carousel-nav')) return 'Carousel navigation';
@@ -360,7 +360,9 @@
 
             const slide = Object.hasOwn(attributes, 'data-quill-carousel-slide');
             const lane = Object.hasOwn(attributes, 'data-quill-carousel-lane');
-            if (!slide && !lane && !Object.hasOwn(attributes, 'data-quill-carousel-tracks')) return label || descriptor.name;
+            if (!slide && !lane && !Object.hasOwn(attributes, 'data-quill-carousel-tracks')) {
+                return descriptor.name.toLowerCase() === 'header' ? 'Header' : label || descriptor.name;
+            }
             const parts = path.split('.');
             const index = Number(parts.at(-1)) + 1;
             if (slide) return `Slide ${index}`;
