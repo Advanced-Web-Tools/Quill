@@ -6,6 +6,7 @@
         #refreshStyleControls = null;
         constructor(editor) {
             this.#editor = editor; this.#frame = document.getElementById('editor-canvas');
+            this.#frame.addEventListener('load', () => this.#installFrameEvents(this.#frame.contentDocument), { once: true });
             editor.canvas.setSelectionToolbar((path, handle) => this.#render(path, handle));
             editor.on('viewportchange', () => this.#schedulePosition());
             editor.on('styleclipboardchange', () => {
@@ -353,7 +354,7 @@
             this.#textTailNodes = [...root.children].filter(node => !prefix.includes(node) && node.hasAttribute('data-quill-editor-node'));
             this.#textTail = this.#textTailNodes.map(node => this.#editor.state.getBlock(node.dataset.quillEditorNode));
             const after = root.childNodes[prefix.length] || null;
-            text.append(...prefix); root.insertBefore(text, after); root.draggable = false; this.#text = text;
+            text.append(...prefix); root.insertBefore(text, after); this.#text = text;
             this.#textNeedsRefresh = false;
             this.#syncTextPlaceholder();
             text.addEventListener('input', () => {
@@ -410,7 +411,6 @@
                     if (doc.activeElement === text) text.blur();
                     text.querySelectorAll('[data-quill-editor-placeholder]').forEach(node => node.remove());
                     root.querySelectorAll('[data-quill-inline-id]').forEach(node => node.removeAttribute('data-quill-inline-id'));
-                    root.draggable = true;
                     text.replaceWith(...text.childNodes);
                     this.#showText(false);
                 });
@@ -613,6 +613,7 @@
                 + '[data-quill-toolbar] .quill-component-toolbar-notice{padding:4px;color:var(--editor-component);font:11px/1.4 var(--editor-font);white-space:normal}'
                 + '[data-quill-toolbar] .quill-toolbar-label{display:inline-flex;align-items:center;justify-content:flex-start;flex:0 1 auto;gap:6px;box-sizing:border-box;width:auto;height:30px;min-width:0;max-width:180px;margin:0;border:1px solid transparent;border-radius:var(--editor-radius-sm);white-space:nowrap;padding:0 5px;font:12px/18px var(--editor-font)}'
                 + '[data-quill-toolbar] .quill-toolbar-label>i{display:inline-flex;align-items:center;justify-content:center;flex:0 0 14px;width:14px;height:18px;line-height:1;font-size:12px}'
+                + '[data-quill-toolbar] .quill-toolbar-label>.quill-toolbar-rename{font-size:10px;color:var(--editor-muted)}'
                 + '[data-quill-toolbar] .quill-toolbar-label>span{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;line-height:18px}'
                 + '[data-quill-toolbar] .quill-toolbar-name-editor{border-color:var(--editor-accent);background:var(--editor-input)}'
                 + '[data-quill-toolbar] .quill-toolbar-name-editor input{flex:1;min-width:0;width:120px;height:28px;margin:0;padding:0;border:0;background:transparent;font:inherit;line-height:18px;outline:none;box-shadow:none}'
@@ -625,6 +626,26 @@
             const dropdownStyles = document.getElementById('editor-dropdown-styles');
             if (dropdownStyles) doc.head.append(dropdownStyles.cloneNode(true));
         }
+        #installFrameEvents(doc) {
+            if (this.#installed.has(doc)) return;
+            this.#installed.add(doc); this.#installText(doc);
+            doc.addEventListener('scroll', () => this.#schedulePosition(), true);
+            doc.addEventListener('quillresize', () => this.#schedulePosition());
+            doc.addEventListener('quillstylechange', () => {
+                this.#refreshStyleControls?.();
+                this.#position();
+            });
+            doc.defaultView.addEventListener('resize', () => this.#schedulePosition());
+            doc.addEventListener('pointerdown', event => {
+                if (!event.target.closest('[data-quill-toolbar]')) {
+                    this.#closeMenu();
+                    if (this.#text && !this.#text.contains(event.target)) this.#finishText();
+                }
+            });
+            doc.addEventListener('keydown', event => {
+                if (event.key === 'Escape' && this.#menu && !this.#menu.hidden) { event.preventDefault(); this.#closeMenu(); this.#more?.focus({ preventScroll: true }); }
+            });
+        }
         #render(path, handle) {
             const doc = this.#frame.contentDocument;
             const active = doc.activeElement;
@@ -634,25 +655,7 @@
             this.#refreshStyleControls = null;
             if (path === null) return;
             this.#style(doc);
-            if (!this.#installed.has(doc)) {
-                this.#installed.add(doc); this.#installText(doc);
-                doc.addEventListener('scroll', () => this.#schedulePosition(), true);
-                doc.addEventListener('quillresize', () => this.#schedulePosition());
-                doc.addEventListener('quillstylechange', () => {
-                    this.#refreshStyleControls?.();
-                    this.#position();
-                });
-                doc.defaultView.addEventListener('resize', () => this.#schedulePosition());
-                doc.addEventListener('pointerdown', event => {
-                    if (!event.target.closest('[data-quill-toolbar]')) {
-                        this.#closeMenu();
-                        if (this.#text && !this.#text.contains(event.target)) this.#finishText();
-                    }
-                });
-                doc.addEventListener('keydown', event => {
-                    if (event.key === 'Escape' && this.#menu && !this.#menu.hidden) { event.preventDefault(); this.#closeMenu(); this.#more?.focus({ preventScroll: true }); }
-                });
-            }
+            this.#installFrameEvents(doc);
             const block = this.#editor.getBlock(path), element = this.#editor.canvas.getElement(path);
             const shared = block.component;
             const toolbar = doc.createElement('div'); toolbar.dataset.quillToolbar = ''; toolbar.role = 'toolbar'; toolbar.setAttribute('aria-label', 'Block toolbar');
@@ -669,7 +672,13 @@
             const registered = this.#editor.blocks.get(block.definition_key)?.icon;
             icon.className = /^(?:fa-solid|fa-regular|fa-brands) fa-[a-z0-9-]+$/.test(registered || '') ? registered : `fa-solid fa-${fallback[block.descriptor.name] || (/^h[1-6]$/.test(block.descriptor.name) ? 'heading' : 'cube')}`;
             icon.setAttribute('aria-hidden', 'true'); const caption = doc.createElement('span'); caption.textContent = name;
-            label.append(icon, caption); label.title = `${name} · Click to rename`; toolbar.append(label);
+            label.append(icon, caption);
+            if (!shared) {
+                const pencil = doc.createElement('i'); pencil.className = 'fa-solid fa-pen quill-toolbar-rename';
+                pencil.setAttribute('aria-hidden', 'true'); label.append(pencil);
+                label.title = `Rename block (${name})`;
+            }
+            toolbar.append(label);
             if (shared) {
                 toolbar.dataset.component = '';
                 label.textContent = shared.name; label.title = shared.name;

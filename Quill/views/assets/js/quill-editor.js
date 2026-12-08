@@ -100,6 +100,8 @@
 
         const componentNotice = document.createElement('div'); componentNotice.id = 'editor-component-notice'; componentNotice.hidden = true;
         componentNotice.className = 'editor-component-notice'; get('editor-selection-actions').before(componentNotice);
+        const propertiesTitle = get('editor-properties-title').querySelector('span');
+        const propertiesSidebar = propertiesTitle.closest('.editor-rightbar');
         get('editor-remove-selection').addEventListener('click', () => {
             try { editor.removeBlock(); editor.reportError(null); }
             catch (error) { editor.reportError(error); }
@@ -111,12 +113,12 @@
             finally { button.disabled = false;button.removeAttribute('aria-busy'); }
         });
         let componentAnimationsAbort = null;
+        let componentPath = null;
         function updateSelection() {
             componentAnimationsAbort?.abort(); componentAnimationsAbort = null;
             const locked = editor.isReadOnly();
             componentNotice.hidden = !locked;
-            get('editor-component-edit').hidden = get('editor-component-edit-divider').hidden = !locked;
-            get('editor-component-edit').replaceChildren();
+            propertiesTitle.textContent = locked ? 'Component properties' : 'Properties';
             if (locked) {
                 const info = state.getBlock(state.selectedPath)._quill.component;
                 const heading = document.createElement('h3'); heading.textContent = info.name;
@@ -126,8 +128,8 @@
                 else { link.href = `/quill/editor/component/${info.id}`; link.target = '_blank'; link.rel = 'noopener'; link.textContent = 'Edit in Quill'; }
                 const pencil = document.createElement('i'); pencil.className = 'fa-solid fa-pen'; pencil.setAttribute('aria-hidden', 'true');
                 link.prepend(pencil);
-                get('editor-component-edit').append(link);
-                componentNotice.replaceChildren(heading, text);
+                const action = document.createElement('div'); action.id = 'editor-component-edit'; action.append(link);
+                componentNotice.replaceChildren(heading, text, action);
                 if (editor.type === 'page' && editor.ui.animationLibrary) {
                     componentAnimationsAbort = new AbortController();
                     editor.ui.animationLibrary.mount(componentNotice, componentAnimationsAbort.signal);
@@ -142,8 +144,8 @@
             else get('editor-remove-selection').removeAttribute('aria-describedby');
             get('editor-properties').hidden = !selected || locked;
             get('editor-properties-empty').hidden = selected;
-            get('editor-selected-tag').hidden = !selected;
-            if (selected) get('editor-selected-tag').textContent = locked ? 'Shared component' : `<${state.getBlock(state.selectedPath).descriptor.name}>`;
+            get('editor-selected-tag').hidden = !selected || locked;
+            if (selected && !locked) get('editor-selected-tag').textContent = `<${state.getBlock(state.selectedPath).descriptor.name}>`;
             const breadcrumb = get('editor-breadcrumb');
             breadcrumb.hidden = !selected; breadcrumb.replaceChildren();
             if (selected) {
@@ -159,6 +161,8 @@
                     breadcrumb.append(button);
                 }
             }
+            if (locked && componentPath !== state.selectedPath) propertiesSidebar.scrollTop = 0;
+            componentPath = locked ? state.selectedPath : null;
             canvas.select(state.selectedPath);
         }
         let canvasRenderQueue = Promise.resolve();

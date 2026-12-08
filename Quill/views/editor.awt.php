@@ -167,14 +167,12 @@
             </div>
         </main>
         <aside class="editor-rightbar" aria-labelledby="editor-properties-title">
-            <div class="editor-panel-heading"><h2 id="editor-properties-title"><i class="fa-solid fa-sliders" aria-hidden="true"></i>Properties</h2><code id="editor-selected-tag" hidden></code></div>
+            <div class="editor-panel-heading"><h2 id="editor-properties-title"><i class="fa-solid fa-sliders" aria-hidden="true"></i><span>Properties</span></h2><code id="editor-selected-tag" hidden></code></div>
             <nav id="editor-breadcrumb" aria-label="Selected block ancestors" hidden></nav>
             <div class="editor-properties-empty" id="editor-properties-empty"><span aria-hidden="true"><i class="fa-solid fa-arrow-pointer"></i></span><h3>Select a block</h3><p>Choose a layer or click a block on the canvas to edit its properties.</p></div>
             <div id="editor-selection-actions" class="editor-selection-actions" hidden>
                 <button type="button" id="editor-detach-component" aria-describedby="editor-detach-component-note" hidden><i class="fa-solid fa-cube" aria-hidden="true"></i><span>Turn into block</span></button>
                 <p id="editor-detach-component-note" hidden>Make an editable local copy. Changes here will no longer update the shared component.</p>
-                <div id="editor-component-edit" hidden></div>
-                <hr id="editor-component-edit-divider" hidden>
                 <button type="button" id="editor-remove-selection" aria-describedby="editor-remove-selection-note"><i class="fa-solid fa-trash-can" aria-hidden="true"></i><span>Delete block</span></button>
                 <p id="editor-remove-selection-note" hidden>Removes only this instance from the document. The saved component stays in your library.</p>
             </div>

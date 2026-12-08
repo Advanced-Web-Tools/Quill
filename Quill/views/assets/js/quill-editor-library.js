@@ -36,7 +36,7 @@
                 el: '[data-coloris]', wrap: false, themeMode: 'dark', theme: 'pill', alpha: true,
                 formatToggle: true, format: 'hex', clearButton: true, closeButton: true,
                 clearLabel: '<i class="fa-solid fa-eraser" aria-hidden="true"></i> Clear',
-                closeLabel: '<i class="fa-solid fa-check" aria-hidden="true"></i> Close',
+                closeLabel: '<i class="fa-solid fa-check" aria-hidden="true"></i> OK',
             });
         },
     };
