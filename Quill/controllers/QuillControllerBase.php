@@ -6,26 +6,18 @@ use admin\Admin;
 use Dashboard\api\page\DashboardControllerBase;
 use response\Response;
 
-/** Quill owns access checks; Dashboard supplies only the navigation and page shell. */
+/** Uses Dashboard authentication and enforces Quill's permission level. */
 abstract class QuillControllerBase extends DashboardControllerBase
 {
     public const PERMISSION_LEVEL = 3;
 
     final protected function checkAuth(): void
     {
-        $admin = new Admin();
-        if (!$admin->checkAuthentication()) {
-            $this->denyAccess(401, 'Your session expired. Sign in again to use Quill.');
+        parent::checkAuth();
+        if (!(new Admin())->checkPermission(self::PERMISSION_LEVEL)) {
+            Response::make(403, 'You do not have permission to use Quill.')->data([])->asJson()
+                ->header('Cache-Control', 'private, no-store')->send();
+            exit;
         }
-        if (!$admin->checkPermission(self::PERMISSION_LEVEL)) {
-            $this->denyAccess(403, 'You do not have permission to use Quill.');
-        }
-    }
-
-    private function denyAccess(int $status, string $message): never
-    {
-        Response::make($status, $message)->data([])->asJson()
-            ->header('Cache-Control', 'private, no-store')->send();
-        exit;
     }
 }
