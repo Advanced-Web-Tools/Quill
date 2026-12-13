@@ -6,7 +6,7 @@ namespace Quill\models;
 
 class QuillBlock extends QuillModel
 {
-    public ?string $model_source = 'quill_block';
+    public function inferSourceName(): string { return 'quill_block'; }
 
     protected function writableAttributes(): ?array
     {

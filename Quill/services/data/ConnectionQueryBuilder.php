@@ -2,31 +2,51 @@
 
 namespace Quill\services\data;
 
-use database\query\QueryBuilder;
-use database\query\QueryPayload;
+use dbms\facade\DataBase;
+use dbms\provider\sql\IPdoConnection;
+use PDO;
 
-/** Adds grouped predicates missing from AWT's builder; AWT still owns SELECT/ORDER/LIMIT/execution. */
-final class ConnectionQueryBuilder extends QueryBuilder
+/** SQL comparisons for configured data connections use the PDO handle owned by DBMS. */
+final class ConnectionQueryBuilder
 {
-    // Immutable connection configuration survives AWT's clone/reset when starting model queries.
-    public function __construct(private readonly ?array $filters = null) { parent::__construct(); }
+    public function __construct(private readonly DataBase $database = new DataBase()) {}
 
-    public function buildSelect(?int $limit = null, ?int $offset = null): QueryPayload
+    public function rows(string $table, ?array $filters, ?string $sort = null, string $direction = 'asc', ?int $limit = null): array
     {
-        $payload = parent::buildSelect($limit, $offset);
-        if ($this->filters === null || $this->filters['conditions'] === []) return $payload;
-        $bindings = [];
-        $predicate = $this->group($this->filters, $bindings);
-        $position = strlen($payload->sql);
-        foreach ([' ORDER BY ', ' LIMIT '] as $clause) {
-            $at = strpos($payload->sql, $clause);
-            if ($at !== false) $position = min($position, $at);
+        $connection = $this->database->connection();
+        if (!$connection instanceof IPdoConnection || ($pdo = $connection->pdo()) === null) {
+            throw new \LogicException('Connected records require a SQL provider.');
         }
-        $head = substr($payload->sql, 0, $position); $tail = substr($payload->sql, $position);
-        $where = strpos($head, ' WHERE ');
-        if ($where === false) $head .= ' WHERE ' . $predicate;
-        else $head = substr($head, 0, $where) . ' WHERE (' . substr($head, $where + 7) . ') AND ' . $predicate;
-        return new QueryPayload($head . $tail, [...$payload->bindings, ...$bindings], $payload->table, $payload->conditions);
+        $this->quote = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql' ? '`' : '"';
+        $sql = 'SELECT * FROM ' . $this->identifier($table);
+        $bindings = [];
+        if ($filters !== null) {
+            $sql .= ' WHERE ' . $this->group($filters, $bindings);
+        }
+        if ($sort !== null) {
+            $sql .= ' ORDER BY ' . $this->identifier($sort) . ($direction === 'desc' ? ' DESC' : ' ASC');
+        }
+        if ($limit !== null) {
+            $sql .= ' LIMIT ' . max(0, $limit);
+        }
+        $statement = $pdo->prepare($sql);
+        foreach ($bindings as $name => $value) {
+            $statement->bindValue($name, $value, match (true) {
+                is_int($value) => PDO::PARAM_INT,
+                is_bool($value) => PDO::PARAM_BOOL,
+                $value === null => PDO::PARAM_NULL,
+                default => PDO::PARAM_STR,
+            });
+        }
+        $statement->execute();
+        return $statement->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    private string $quote;
+
+    private function identifier(string $name): string
+    {
+        return $this->quote . str_replace($this->quote, $this->quote . $this->quote, $name) . $this->quote;
     }
 
     private function group(array $group, array &$bindings): string
@@ -39,21 +59,20 @@ final class ConnectionQueryBuilder extends QueryBuilder
 
     private function condition(array $condition, array &$bindings): string
     {
-        $column = '`' . $condition['column'] . '`'; $operator = $condition['operator']; $value = $condition['value'] ?? null;
-        // Use AWT's own equality / null / LIKE predicates and their parameter binding.
-        if (in_array($operator, ['eq','ne','is_null','not_null','contains','not_contains','starts_with','ends_with'], true)) {
-            $builder = (new QueryBuilder())->table('`quill_filter`')->select();
-            $like = in_array($operator, ['contains','not_contains','starts_with','ends_with'], true);
-            if ($like) {
-                $escaped = str_replace(['!','%','_'], ['!!','!%','!_'], (string) $value);
-                $pattern = ($operator === 'starts_with' ? '' : '%') . $escaped . ($operator === 'ends_with' ? '' : '%');
-                $builder->like([$column => $pattern], $operator === 'not_contains');
-            } else $builder->where([$column => in_array($operator, ['is_null','not_null'], true) ? null : $value], in_array($operator, ['ne','not_null'], true));
-            $payload = $builder->buildSelect();
-            $sql = substr($payload->sql, strpos($payload->sql, ' WHERE ') + 7);
-            $names = [];
-            foreach ($payload->bindings as $name => $bound) $names[$name] = $this->bind($bound, $bindings);
-            return '(' . strtr($sql, $names) . ($like ? " ESCAPE '!'" : '') . ')';
+        $column = $this->identifier($condition['column']);
+        $operator = $condition['operator'];
+        $value = $condition['value'] ?? null;
+        if ($operator === 'is_null' || $operator === 'not_null' || ($value === null && in_array($operator, ['eq', 'ne'], true))) {
+            return $column . (in_array($operator, ['ne', 'not_null'], true) ? ' IS NOT NULL' : ' IS NULL');
+        }
+        if (in_array($operator, ['eq', 'ne'], true)) {
+            return $column . ($operator === 'eq' ? ' = ' : ' <> ') . $this->bind($value, $bindings);
+        }
+        if (in_array($operator, ['contains', 'not_contains', 'starts_with', 'ends_with'], true)) {
+            $escaped = strtr((string) $value, ['!' => '!!', '%' => '!%', '_' => '!_']);
+            $pattern = ($operator === 'starts_with' ? '' : '%') . $escaped . ($operator === 'ends_with' ? '' : '%');
+            return $column . ($operator === 'not_contains' ? ' NOT LIKE ' : ' LIKE ')
+                . $this->bind($pattern, $bindings) . " ESCAPE '!'";
         }
         if ($operator === 'is_empty') return '(' . $column . " IS NULL OR " . $column . " = '')";
         if ($operator === 'not_empty') return '(' . $column . " IS NOT NULL AND " . $column . " != '')";

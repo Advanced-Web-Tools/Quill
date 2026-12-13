@@ -7,7 +7,7 @@ use model\interfaces\IRelationBelongs;
 /** @property QuillPageSnapshot|null $publishedSnapshot */
 class QuillPage extends QuillModel implements IRelationBelongs
 {
-    public ?string $model_source = 'quill_page';
+    public function inferSourceName(): string { return 'quill_page'; }
 
     protected function writableAttributes(): ?array
     {

@@ -9,7 +9,7 @@ use model\interfaces\IRelationWith;
 /** @property QuillBlockSnapshot|null $blockSnapshot */
 class QuillPageSnapshotBlock extends QuillModel implements IRelationBelongs, IRelationWith
 {
-    public ?string $model_source = 'quill_page_snapshot_block';
+    public function inferSourceName(): string { return 'quill_page_snapshot_block'; }
 
     protected function writableAttributes(): ?array
     {

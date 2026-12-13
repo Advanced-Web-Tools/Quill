@@ -7,7 +7,7 @@ use model\interfaces\IRelationBelongs;
 /** @property QuillBlock|null $block */
 class QuillBlockSnapshot extends QuillModel implements IRelationBelongs
 {
-    public ?string $model_source = 'quill_block_snapshot';
+    public function inferSourceName(): string { return 'quill_block_snapshot'; }
 
     protected function writableAttributes(): ?array
     {

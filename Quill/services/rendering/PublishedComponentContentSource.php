@@ -2,7 +2,7 @@
 
 namespace Quill\services\rendering;
 
-use database\DatabaseManager;
+use dbms\facade\DataBase;
 use Quill\models\QuillComponent;
 use Quill\models\QuillComponentSnapshot;
 use Quill\services\conversion\quillToUrpc\AnimationContentSource;
@@ -13,7 +13,7 @@ use Quill\services\conversion\shared\ConversionException;
 /** Public view: frozen page content with independently published shared components. */
 final class PublishedComponentContentSource implements QuillContentSource, AnimationContentSource
 {
-    public function __construct(private QuillContentSource $source, private DatabaseManager $database) {}
+    public function __construct(private QuillContentSource $source, private DataBase $database) {}
 
     public function getScopeKey(): string { return 'public/' . $this->source->getScopeKey(); }
     public function getDocument(string $path): string { return $this->source->getDocument($path); }
@@ -31,7 +31,7 @@ final class PublishedComponentContentSource implements QuillContentSource, Anima
         return self::latest($componentId, $this->database, $path) ?? new self($captured, $this->database);
     }
 
-    public static function latest(int $componentId, DatabaseManager $database, string $path): ?self
+    public static function latest(int $componentId, DataBase $database, string $path): ?self
     {
         $component = (new QuillComponent())->useConnectionFrom($database)->newQuery()->where(['id' => $componentId])->firstModel();
         $snapshotId = $component?->getParam('published_snapshot_id');

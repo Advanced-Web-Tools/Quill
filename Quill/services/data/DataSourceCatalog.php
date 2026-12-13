@@ -2,20 +2,25 @@
 
 namespace Quill\services\data;
 
-use database\DatabaseManager;
+use dbms\facade\DataBase;
+use dbms\source\SourceRegistry;
 
 /** Framework-registered tables and columns only; never returns row data. */
 final class DataSourceCatalog
 {
     private ?array $sources = null;
-    public function __construct(private ?DatabaseManager $database = null) {}
+    public function __construct(private ?DataBase $database = null) {}
 
     public function all(): array
     {
         if ($this->sources !== null) return $this->sources;
-        $database = $this->database ?? new DatabaseManager();
+        $database = $this->database ?? new DataBase();
         $sources = [];
-        foreach ($database->getTables()->tables as $row) {
+        $tables = SourceRegistry::TABLES;
+        $columns = SourceRegistry::COLUMNS;
+        $rows = $database->source($tables)->with($columns, 'table_id', "$tables.id")
+            ->select(['name' => "$tables.name", 'column_name' => "$columns.column_name"])->get();
+        foreach ($rows as $row) {
             $name = $row['name'] ?? null;
             $column = $row['column_name'] ?? null;
             if (!is_string($name) || !is_string($column)) continue;

@@ -52,13 +52,13 @@ final class ContentArchive
                         $component=(new QuillComponent())->useConnectionFrom($target);
                         $nestedDocument=ConversionInput::decode($nested->getDocument('restore/component'),'restore/component');
                         $component->name=$nestedDocument->settings->title??'Copied component';$component->description=$nestedDocument->settings->description??null;$component->admin_id=$adminId;$component->setDocument(new \stdClass());
-                        $components[$key]=$component->saveModel()??throw new \RuntimeException('Unable to copy component.');
-                        $component->setDocument($copy($nested,$component));$component->table($component->model_source)->where(['id'=>$component->getKey()])->update(['component_json'=>$component->getParam('component_json')]);
+                        $components[$key]=$component->save()??throw new \RuntimeException('Unable to copy component.');
+                        $component->setDocument($copy($nested,$component));$component->table($component->source)->where(['id'=>$component->getKey()])->update(['component_json'=>$component->getParam('component_json')]);
                     }
                     $document->component_id=$components[$key];
                 }
                 $block=(new QuillBlock())->useConnectionFrom($target);$block->admin_id=$adminId;$block->setDocument($document);
-                return $ids[$id]=$block->saveModel()??throw new \RuntimeException('Unable to copy block.');
+                return $ids[$id]=$block->save()??throw new \RuntimeException('Unable to copy block.');
             };
             foreach($document->sections as $section) $section->blocks=array_map($blockCopy,$section->blocks);
             $document->settings??=new \stdClass();$document->settings->title=$owner->name;$document->settings->description=$owner->description??'';

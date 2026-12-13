@@ -3,7 +3,7 @@ namespace Quill\models;
 
 final class QuillAnimation extends QuillModel
 {
-    public ?string $model_source = 'quill_animation';
+    public function inferSourceName(): string { return 'quill_animation'; }
     protected function writableAttributes(): ?array
     {
         return ['name', 'animation_json', 'admin_id', 'created_at', 'updated_at', 'lock_version', 'deleted_at'];

@@ -37,7 +37,7 @@ final class EditorComponentLibrary
             $owner->lock_version = 1;
             $owner->name = $name; $owner->description = $description; $owner->admin_id = $adminId;
             $owner->setDocument(new \stdClass());
-            if ($owner->saveModel() === null) throw new \RuntimeException('Component insert failed.');
+            if ($owner->save() === null) throw new \RuntimeException('Component insert failed.');
             $saved = (new EditorDocumentSaver())->save($owner, $document, 1, 'draft', $adminId);
             $owner->lock_version = $saved['lock_version'];
             return $this->summary($owner);

@@ -35,7 +35,7 @@ final class ColorPaletteLibrary
         if ($id === null) {
             $model->name = trim($definition->name); $model->admin_id = $adminId;
             $model->lock_version = 1; $model->setDefinition($definition);
-            if ($model->saveModel() === null) throw new \RuntimeException('Palette insert failed.');
+            if ($model->save() === null) throw new \RuntimeException('Palette insert failed.');
             $model = $this->find((int) $model->getKey()) ?? throw new \RuntimeException('Palette could not be reloaded.');
         } else {
             if ($version !== $model->lock_version) throw new \DomainException('This palette changed. Reopen it before replacing it.');

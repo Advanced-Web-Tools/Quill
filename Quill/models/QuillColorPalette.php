@@ -3,7 +3,7 @@ namespace Quill\models;
 
 final class QuillColorPalette extends QuillModel
 {
-    public ?string $model_source = 'quill_color_palette';
+    public function inferSourceName(): string { return 'quill_color_palette'; }
     protected function writableAttributes(): ?array
     {
         return ['name', 'palette_json', 'admin_id', 'created_at', 'updated_at', 'lock_version', 'deleted_at'];

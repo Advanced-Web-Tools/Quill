@@ -3,7 +3,13 @@
 namespace Quill\services;
 
 use database\creator\ColumnCreator as Column;
-use database\creator\TableWizard;
+use database\creator\column\ColumnSQLBuilder;
+use dbms\facade\DataBase;
+use dbms\interfaces\ISourceManager;
+use dbms\provider\sql\IPdoConnection;
+use dbms\provider\sql\ISqlSchemaStatements;
+use dbms\source\SourceRegistry;
+use PDO;
 use RuntimeException;
 
 class Migration
@@ -248,25 +254,49 @@ class Migration
 
     public function run(int $creatorId = 0): void
     {
-        $tw = TableWizard::create($creatorId);
+        $database = new DataBase();
+        $schema = $database->schema();
+        $connection = $database->connection();
+        if (!$schema instanceof ISourceManager || !$schema instanceof ISqlSchemaStatements
+            || !$schema->supportsSqlSchemaStatements() || !$connection instanceof IPdoConnection
+            || ($pdo = $connection->pdo()) === null) {
+            throw new RuntimeException('Quill migrations require a SQL schema provider.');
+        }
+        $registry = new SourceRegistry($database);
+        $driver = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
+        $compiler = new ColumnSQLBuilder($driver);
 
         foreach ($this->tables as $table => $columns) {
-            if (!$tw->tableExists($table)) {
-                foreach ($columns as $column) {
-                    $tw->addColumn($column);
+            if (!$schema->sourceExists($table)) {
+                $definitions = array_map(static fn(Column $column) => $column->build(), $columns);
+                $clauses = [];
+                $references = [];
+                $indexes = [];
+                foreach ($definitions as $definition) {
+                    $clauses[] = $compiler->buildColumnSQL($definition);
+                    $reference = $compiler->buildForeignKeySQL($definition);
+                    if ($reference !== null) {
+                        $references[] = $reference;
+                    }
+                    $index = $compiler->buildIndexSQL($table, $definition);
+                    if ($index !== null) {
+                        $indexes[] = $index;
+                    }
                 }
-
-                if (!$tw->createTable($table)) {
-                    throw new RuntimeException(
-                        "Failed to create table: {$table}"
-                    );
+                $name = $this->identifier($table, $driver);
+                $options = $driver === 'mysql' ? ' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci' : '';
+                $schema->executeSqlSchemaStatements(["CREATE TABLE $name (" . implode(', ', [...$clauses, ...$references]) . ")$options", ...$indexes]);
+                try {
+                    $registry->registerSource($table, $creatorId, array_column($definitions, 'type', 'name'));
+                } catch (\Throwable $error) {
+                    $schema->drop($table);
+                    throw $error;
                 }
-
                 continue;
             }
 
             foreach ($columns as $column) {
-                $this->ensureColumn($tw, $table, $column);
+                $this->ensureColumn($schema, $registry, $compiler, $driver, $table, $column);
             }
         }
 
@@ -277,7 +307,7 @@ class Migration
          * component -> published snapshot -> component
          */
         $this->ensureColumn(
-            $tw,
+            $schema, $registry, $compiler, $driver,
             'quill_page',
             $this->reference(
                 'published_snapshot_id',
@@ -287,7 +317,7 @@ class Migration
         );
 
         $this->ensureColumn(
-            $tw,
+            $schema, $registry, $compiler, $driver,
             'quill_component',
             $this->reference(
                 'published_snapshot_id',
@@ -298,21 +328,44 @@ class Migration
     }
 
     private function ensureColumn(
-        TableWizard $tw,
+        ISourceManager&ISqlSchemaStatements $schema,
+        SourceRegistry $registry,
+        ColumnSQLBuilder $compiler,
+        string $driver,
         string $table,
-        Column $column
+        Column $column,
     ): void {
-        $name = $column->getName();
-
-        if ($tw->columnExists($table, $name)) {
+        $definition = $column->build();
+        if ($schema->fieldExists($table, $definition->name)) {
             return;
         }
 
-        if (!$tw->addColumnToTable($table, $column)) {
-            throw new RuntimeException(
-                "Failed to add column: {$table}.{$name}"
-            );
+        $alter = 'ALTER TABLE ' . $this->identifier($table, $driver);
+        $field = $compiler->buildColumnSQL($definition);
+        $reference = $compiler->buildForeignKeySQL($definition);
+        $index = $compiler->buildIndexSQL($table, $definition);
+        if ($driver === 'sqlite' && $reference !== null) {
+            $field .= ' ' . strstr($reference, 'REFERENCES');
+            $reference = null;
         }
+        $statements = ["$alter ADD COLUMN $field"];
+        if ($reference !== null) {
+            $statements[] = "$alter ADD $reference";
+        }
+        if ($index !== null) {
+            $statements[] = $index;
+        }
+        $schema->executeSqlSchemaStatements($statements);
+        $tableId = $registry->getTableId($table);
+        if ($tableId !== null && !$registry->columnExists($table, $definition->name)) {
+            $registry->registerColumn($tableId, $definition->name, $definition->type);
+        }
+    }
+
+    private function identifier(string $name, string $driver): string
+    {
+        $quote = $driver === 'pgsql' ? '"' : '`';
+        return $quote . str_replace($quote, $quote . $quote, $name) . $quote;
     }
 
     private function id(): Column

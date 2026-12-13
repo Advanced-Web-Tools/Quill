@@ -36,7 +36,7 @@ final class QuillController extends QuillControllerBase
         $externalOverrides = new \Quill\services\editor\ExternalPageOverrides($this->eventDispatcher);
         $params['externalPages'] = array_map(fn($definition) => $definition->summary() + ['overridePageId' => $externalOverrides->find($definition->key)?->getKey()], (new \Quill\services\editor\ExternalResources())->pages($this->eventDispatcher)->all());
 
-        $params['pageTemplates'] = (new \Quill\services\editor\PageLibrary())->templates((new \admin\Admin())->getKey());
+        $params['pageTemplates'] = (new \Quill\services\editor\PageLibrary())->templates((new \admin\Admin())->id);
         $params['authors'] = $this->authors($params['pages']);
         $params['pageUrls'] = [];
         foreach ((new QuillDynamicRouteCollection())->obCollection->toArray() as $route) {
@@ -136,7 +136,7 @@ final class QuillController extends QuillControllerBase
         $this->checkAuth();
         $params['name'] = $this->name;
         $params['navigation']=$this->buildNavigation();$params['tab']='Templates';
-        $params['templates']=(new \Quill\services\editor\PageLibrary())->templates((new \admin\Admin())->getKey());
+        $params['templates']=(new \Quill\services\editor\PageLibrary())->templates((new \admin\Admin())->id);
         $params['authors']=$this->authors($params['templates']);return $this->view($params);
     }
 

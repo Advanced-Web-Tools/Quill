@@ -4,7 +4,7 @@ namespace Quill\models;
 /** Owner-scoped history of a block and its descendant tree. */
 final class QuillBlockRevision extends QuillModel
 {
-    public ?string $model_source = 'quill_block_revision';
+    public function inferSourceName(): string { return 'quill_block_revision'; }
     protected function writableAttributes(): ?array
     {
         return ['page_id', 'component_id', 'block_uid', 'revision', 'block_json', 'admin_id', 'created_at'];

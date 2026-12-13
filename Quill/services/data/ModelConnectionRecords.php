@@ -35,9 +35,12 @@ final class ModelConnectionRecords implements ConnectionRecords
             if (is_scalar($bound) && (string) $bound !== '') $value = $bound;
         }
         if ($value === null || $value === '') return [];
-        $model = new ConnectedRecord(builder: new ConnectionQueryBuilder($filters));
-        $model->model_source = '`' . $connection['source'] . '`';
-        $record = $model->newQuery()->where(['`' . $connection['select'] . '`' => $value])->firstModel();
-        return $record === null ? [] : [$record];
+        $condition = ['column' => $connection['select'], 'operator' => 'eq', 'value' => $value];
+        $filters = ['match' => 'all', 'conditions' => $filters === null ? [$condition] : [$filters, $condition]];
+        $rows = (new ConnectionQueryBuilder())->rows($connection['source'], $filters, limit: 1);
+        if ($rows === []) return [];
+        $record = new ConnectedRecord(source: $connection['source']);
+        $record->fromArray($rows[0]);
+        return [$record];
     }
 }

@@ -48,7 +48,7 @@ final class ExternalPageOverrides
         $page->source_type='urpc'; $page->source_key=$key; $page->status='draft'; $page->lock_version=1;
         $page->setDocument((object)['schema_version'=>1,'sections'=>[],'settings'=>new \stdClass(),'assets'=>(object)['styles'=>[],'scripts'=>[]]]);
         try {
-            if ($page->saveModel() === null) throw new \RuntimeException('Unable to open the external page.');
+            if ($page->save() === null) throw new \RuntimeException('Unable to open the external page.');
         } catch (\PDOException|\model\exceptions\ModelCRUDException $error) {
             // The unique source_key also protects concurrent editor opens.
             return $this->find($definition->key, $kind) ?? throw $error;
@@ -286,7 +286,7 @@ final class ExternalPageOverrides
                 if(isset($old[$uid]) && $this->json($old[$uid])===$this->json($record))$id=$oldIds[$uid];
                 else {
                     $block=(new QuillBlock())->useConnectionFrom($page); $block->urpc_uid=(string)$uid; $block->admin_id=$adminId; $block->setDocument($record);
-                    $id=$block->saveModel()??throw new \RuntimeException('Unable to save the changed block.');
+                    $id=$block->save()??throw new \RuntimeException('Unable to save the changed block.');
                 }
                 $ids[]=$id; $rows[$id]=$record;
             }
@@ -297,13 +297,13 @@ final class ExternalPageOverrides
                 $latest=$snapshot->newQuery()->where(['page_id'=>$page->getKey()])->orderBy('revision','DESC')->firstModel();
                 $snapshot->page_id=$page->getKey(); $snapshot->revision=($latest?->revision??0)+1; $snapshot->name=$name; $snapshot->description=$description;
                 $snapshot->source_type='urpc'; $snapshot->source_key=$page->source_key; $snapshot->admin_id=$adminId; $snapshot->setDocument($document);
-                $snapshotId=$snapshot->saveModel()??throw new \RuntimeException('Unable to publish overrides.');
+                $snapshotId=$snapshot->save()??throw new \RuntimeException('Unable to publish overrides.');
                 foreach($rows as $id=>$record) {
                     $blockSnapshot=(new QuillBlockSnapshot())->useConnectionFrom($page); $blockSnapshot->block_id=$id; $blockSnapshot->revision=1;
                     $blockSnapshot->urpc_uid=$record->urpc_uid; $blockSnapshot->admin_id=$adminId; $blockSnapshot->setDocument($record);
-                    $blockSnapshotId=$blockSnapshot->saveModel()??throw new \RuntimeException('Unable to snapshot an override.');
+                    $blockSnapshotId=$blockSnapshot->save()??throw new \RuntimeException('Unable to snapshot an override.');
                     $link=(new QuillPageSnapshotBlock())->useConnectionFrom($page); $link->page_snapshot_id=$snapshotId; $link->block_id=$id; $link->block_snapshot_id=$blockSnapshotId;
-                    if($link->saveModel()===null)throw new \RuntimeException('Unable to save override manifest.');
+                    if($link->save()===null)throw new \RuntimeException('Unable to save override manifest.');
                 }
             }
             $changes=['page_json'=>$json,'name'=>$name,'description'=>$description,'status'=>$mode==='publish'?'published':'draft'];

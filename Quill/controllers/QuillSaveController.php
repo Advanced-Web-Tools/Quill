@@ -72,8 +72,8 @@ final class QuillSaveController extends QuillControllerBase
             if ($owner instanceof QuillPage && $owner->source_type === 'urpc') {
                 $revision = $_POST['source_revision'] ?? null;
                 if (!is_string($revision)) throw new InvalidArgumentException('Reload the external page before saving its changes.');
-                $result = (new \Quill\services\editor\ExternalPageOverrides($this->eventDispatcher))->save($owner, $input, $version, $mode, (new Admin())->getKey(), $revision);
-            } else $result = (new EditorDocumentSaver())->save($owner, $input, $version, $mode, (new Admin())->getKey());
+                $result = (new \Quill\services\editor\ExternalPageOverrides($this->eventDispatcher))->save($owner, $input, $version, $mode, (new Admin())->id, $revision);
+            } else $result = (new EditorDocumentSaver())->save($owner, $input, $version, $mode, (new Admin())->id);
             return $this->respond(200, $mode === 'publish' ? 'Published.' : 'Draft saved.', $result);
         } catch (InvalidArgumentException|ConversionException|\JsonException $error) {
             return $this->respond(422, $error->getMessage());
@@ -177,7 +177,7 @@ final class QuillSaveController extends QuillControllerBase
             }
             $json = $_POST['definition'] ?? null;
             if (!is_string($json) || strlen($json) > 2000000) throw new InvalidArgumentException('Provide a definition up to 2 MB.');
-            $saved = $library->save(ConversionInput::decode($json, $resource), (new Admin())->getKey(), $id, $version);
+            $saved = $library->save(ConversionInput::decode($json, $resource), (new Admin())->id, $id, $version);
             return $this->respond($id === null ? 201 : 200, $label . ' saved.', [$resource => $saved]);
         } catch (\OutOfBoundsException $error) { return $this->respond(404, $error->getMessage()); }
         catch (InvalidArgumentException|ConversionException|\JsonException $error) { return $this->respond(422, $error->getMessage()); }
@@ -223,7 +223,7 @@ final class QuillSaveController extends QuillControllerBase
             if(!is_string($key)||array_diff(array_keys($_POST),['_token','key']))throw new InvalidArgumentException('Choose an external component.');
             $resources=new \Quill\services\editor\ExternalResources();
             $definition=$resources->components($this->eventDispatcher)->get($key)??throw new \OutOfBoundsException('External component unavailable.');
-            $owner=(new \Quill\services\editor\ExternalPageOverrides($this->eventDispatcher))->open($definition,(new Admin())->getKey(),'component');
+            $owner=(new \Quill\services\editor\ExternalPageOverrides($this->eventDispatcher))->open($definition,(new Admin())->id,'component');
             return $this->respond(200,'External component opened. Only changed UID blocks will be saved.',['editorUrl'=>'/quill/editor/page/'.$owner->getKey()]);
         } catch(\OutOfBoundsException $error){return $this->respond(404,$error->getMessage());}
         catch(InvalidArgumentException|ConversionException|\JsonException $error){return $this->respond(422,$error->getMessage());}
@@ -240,7 +240,7 @@ final class QuillSaveController extends QuillControllerBase
             if (!is_string($key) || array_diff(array_keys($_POST), ['_token', 'key'])) throw new InvalidArgumentException('Choose an external page.');
             $resources = new \Quill\services\editor\ExternalResources();
             $definition = $resources->pages($this->eventDispatcher)->get($key) ?? throw new \OutOfBoundsException('External page unavailable.');
-            $page = (new \Quill\services\editor\ExternalPageOverrides($this->eventDispatcher))->open($definition, (new Admin())->getKey());
+            $page = (new \Quill\services\editor\ExternalPageOverrides($this->eventDispatcher))->open($definition, (new Admin())->id);
             return $this->respond(200, 'External page opened. Only changed UID blocks will be saved.', ['editorUrl' => '/quill/editor/page/' . $page->getKey()]);
         } catch (\OutOfBoundsException $error) { return $this->respond(404, $error->getMessage()); }
         catch (InvalidArgumentException|ConversionException|\JsonException $error) { return $this->respond(422, $error->getMessage()); }
@@ -277,7 +277,7 @@ final class QuillSaveController extends QuillControllerBase
             $fields = $this->documentFields();
             $json = $_POST['document'] ?? null;
             if (!is_string($json) || strlen($json) > 5 * 1024 * 1024) throw new InvalidArgumentException('Provide a component document up to 5 MB.');
-            $component = (new \Quill\services\editor\EditorComponentLibrary())->create($fields['name'], $fields['description'], ConversionInput::decode($json, 'document'), (new Admin())->getKey());
+            $component = (new \Quill\services\editor\EditorComponentLibrary())->create($fields['name'], $fields['description'], ConversionInput::decode($json, 'document'), (new Admin())->id);
             return $this->respond(201, 'Component saved.', ['component' => $component]);
         } catch (InvalidArgumentException|ConversionException|\JsonException $error) {
             return $this->respond(422, $error->getMessage());
@@ -307,13 +307,13 @@ final class QuillSaveController extends QuillControllerBase
             $page=(new QuillPage())->newQuery()->where(['id'=>$id,'deleted_at'=>null])->firstModel()??throw new \OutOfBoundsException('Page not found.');
             $library=new \Quill\services\editor\PageLibrary();
             if($operation==='template') {
-                $fields=$this->documentFields();$template=$library->saveTemplate($page,$fields['name'],$fields['description'],$version,(new Admin())->getKey());
+                $fields=$this->documentFields();$template=$library->saveTemplate($page,$fields['name'],$fields['description'],$version,(new Admin())->id);
                 return $this->respond(201,'Template saved privately.',['id'=>$template->getKey()]);
             }
             $snapshotId=filter_var($params['snapshotId']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
             if($snapshotId===false)throw new \OutOfBoundsException('Version not found.');
             $snapshot=(new \Quill\models\QuillPageSnapshot())->newQuery()->where(['id'=>$snapshotId,'page_id'=>$id])->firstModel()??throw new \OutOfBoundsException('Version not found.');
-            if($operation==='restore')$library->restore($page,$snapshot,$version,(new Admin())->getKey());else $library->deleteSnapshot($page,$snapshot,$version);
+            if($operation==='restore')$library->restore($page,$snapshot,$version,(new Admin())->id);else $library->deleteSnapshot($page,$snapshot,$version);
             return $this->respond(200,$operation==='restore'?'Version restored as draft. The live page is unchanged.':'Version deleted.');
         } catch(\OutOfBoundsException $error) { return $this->respond(404,$error->getMessage()); }
         catch(InvalidArgumentException|ConversionException|\JsonException $error) { return $this->respond(422,$error->getMessage()); }
@@ -344,7 +344,7 @@ final class QuillSaveController extends QuillControllerBase
                 'template' => new \Quill\models\QuillPageTemplate(),
             };
             $model->selectByID($id);
-            if ($type === 'template' && $model->admin_id !== (new Admin())->getKey()) return $this->respond(404, 'Template not found.');
+            if ($type === 'template' && $model->admin_id !== (new Admin())->id) return $this->respond(404, 'Template not found.');
             if ($model->getKey() === null || ($type !== 'route' && $model->deleted_at !== null)) {
                 return $this->respond(404, 'This item is no longer available.');
             }
@@ -373,7 +373,7 @@ final class QuillSaveController extends QuillControllerBase
                 }
                 $changes['updated_at'] = date('Y-m-d H:i:s');
                 if ($type !== 'route') $changes['lock_version'] = $version + 1;
-                $changed = $model->table($model->model_source)->where($where)->update($changes);
+                $changed = $model->table($model->source)->where($where)->update($changes);
                 // An unchanged route can report zero affected rows on MySQL.
                 if (!$changed && $type === 'route' && !$delete) {
                     $current = new QuillDynamicRoute();
@@ -415,12 +415,12 @@ final class QuillSaveController extends QuillControllerBase
                 $templateId=filter_var($_POST['template_id'],FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
                 if($templateId===false)throw new InvalidArgumentException('Choose a valid template.');
                 $fields=$this->documentFields();
-                $page=(new \Quill\services\editor\PageLibrary())->createFromTemplate($templateId,(new Admin())->getKey(),$fields['name'],$fields['description']);
+                $page=(new \Quill\services\editor\PageLibrary())->createFromTemplate($templateId,(new Admin())->id,$fields['name'],$fields['description']);
                 return $this->respond(201,'Page created from template.',['id'=>$page->getKey(),'editorUrl'=>'/quill/editor/page/'.$page->getKey()]);
             }
             $model = $type === 'route' ? $this->newRoute() : $this->newDocument($type);
-            $model->admin_id = (new Admin())->getKey();
-            $id = $model->saveModel();
+            $model->admin_id = (new Admin())->id;
+            $id = $model->save();
             if ($id === null) {
                 throw new \RuntimeException('Insert did not return an ID.');
             }

@@ -10,7 +10,7 @@ final class PageSnapshotHistory
         if ($page < 1) throw new \InvalidArgumentException('Invalid history page.');
         $model = (new QuillPageSnapshot())->useConnectionFrom($owner);
         $scope = ['page_id' => $owner->getKey()];
-        $count = $model->table($model->model_source)->select(['COUNT(*) AS total'])->where($scope)->first();
+        $count = $model->table($model->source)->select(['COUNT(*) AS total'])->where($scope)->first();
         $total = (int) ($count['total'] ?? 0);
         $page = min($page, max(1, (int) ceil($total / 10)));
         $rows = $model->newQuery()->where($scope)->orderBy('revision', 'DESC')->getModels(10, ($page - 1) * 10);

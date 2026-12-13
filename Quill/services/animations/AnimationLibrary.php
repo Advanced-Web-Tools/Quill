@@ -35,7 +35,7 @@ final class AnimationLibrary
         if ($id === null) {
             $model->name = trim($definition->name); $model->admin_id = $adminId;
             $model->lock_version = 1; $model->setDefinition($definition);
-            if ($model->saveModel() === null) throw new \RuntimeException('Animation insert failed.');
+            if ($model->save() === null) throw new \RuntimeException('Animation insert failed.');
             $model = $this->find((int) $model->getKey()) ?? throw new \RuntimeException('Animation could not be reloaded.');
         } else {
             if ($version !== $model->lock_version) throw new \DomainException('This animation changed. Reopen it before replacing it.');

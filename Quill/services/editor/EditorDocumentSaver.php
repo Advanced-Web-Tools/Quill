@@ -27,7 +27,7 @@ final class EditorDocumentSaver
         }
         $mapped = (new EditorDocumentMapper())->map($document, $original, $owner);
         return $owner->transaction(function () use ($owner, $mapped, $document, $version, $mode, $adminId): array {
-            $changed = $owner->table($owner->model_source)->where([
+            $changed = $owner->table($owner->source)->where([
                 'id' => $owner->getKey(), 'lock_version' => $version, 'deleted_at' => null,
             ])->update(['lock_version' => $version + 1, 'updated_at' => date('Y-m-d H:i:s')]);
             if (!$changed) throw new \DomainException('This document changed. Reload before saving.');
@@ -38,12 +38,12 @@ final class EditorDocumentSaver
                 $block = (new QuillBlock())->useConnectionFrom($owner);
                 $block->admin_id = $adminId;
                 $block->setDocument($blockDocument);
-                $ids[$localId] = $block->saveModel() ?? throw new \RuntimeException('Block insert failed.');
+                $ids[$localId] = $block->save() ?? throw new \RuntimeException('Block insert failed.');
             }
             foreach ($mapped->blocks as $localId => $blockDocument) {
                 if ($blockDocument->kind === 'element') $blockDocument->children = array_map(static fn (int $reference): int => $ids[$reference], $blockDocument->children);
                 $block = (new QuillBlock())->useConnectionFrom($owner);
-                $block->table($block->model_source)->where(['id' => $ids[$localId]])->update([
+                $block->table($block->source)->where(['id' => $ids[$localId]])->update([
                     'block_json' => json_encode($blockDocument, JSON_THROW_ON_ERROR),
                 ]);
             }
@@ -57,7 +57,7 @@ final class EditorDocumentSaver
             if (isset($mapped->document->settings->description)) $changes['description'] = $owner->description;
             if ($owner instanceof QuillPage) $changes['status'] = $mode === 'publish' ? 'published' : 'draft';
             if ($snapshotId !== null) $changes['published_snapshot_id'] = $snapshotId;
-            $owner->table($owner->model_source)->where(['id' => $owner->getKey()])->update($changes);
+            $owner->table($owner->source)->where(['id' => $owner->getKey()])->update($changes);
             return ['lock_version' => $version + 1, 'mode' => $mode, 'snapshot_id' => $snapshotId];
         });
     }
@@ -79,19 +79,19 @@ final class EditorDocumentSaver
             $snapshot->source_key = $owner->source_key;
         }
         $snapshot->{$page ? 'page_json' : 'component_json'} = $json;
-        $snapshotId = $snapshot->saveModel() ?? throw new \RuntimeException('Snapshot insert failed.');
+        $snapshotId = $snapshot->save() ?? throw new \RuntimeException('Snapshot insert failed.');
         foreach ($blocks as $localId => $document) {
             $blockSnapshot = (new QuillBlockSnapshot())->useConnectionFrom($owner);
             $blockSnapshot->block_id = $ids[$localId];
             $blockSnapshot->revision = 1;
             $blockSnapshot->admin_id = $adminId;
             $blockSnapshot->setDocument($document);
-            $blockSnapshotId = $blockSnapshot->saveModel() ?? throw new \RuntimeException('Block snapshot insert failed.');
+            $blockSnapshotId = $blockSnapshot->save() ?? throw new \RuntimeException('Block snapshot insert failed.');
             $link = ($page ? new QuillPageSnapshotBlock() : new QuillComponentSnapshotBlock())->useConnectionFrom($owner);
             $link->{$page ? 'page_snapshot_id' : 'component_snapshot_id'} = $snapshotId;
             $link->block_id = $ids[$localId];
             $link->block_snapshot_id = $blockSnapshotId;
-            if ($link->saveModel() === null) throw new \RuntimeException('Snapshot manifest insert failed.');
+            if ($link->save() === null) throw new \RuntimeException('Snapshot manifest insert failed.');
         }
         if (!$page) $componentSnapshots[$owner->getKey()] = $snapshotId;
         $components = [];
@@ -102,7 +102,7 @@ final class EditorDocumentSaver
             $link->{$page ? 'page_snapshot_id' : 'owner_snapshot_id'} = $snapshotId;
             $link->component_id = $componentId;
             $link->{$page ? 'component_snapshot_id' : 'referenced_snapshot_id'} = $referenced;
-            if ($link->saveModel() === null) throw new \RuntimeException('Component snapshot manifest insert failed.');
+            if ($link->save() === null) throw new \RuntimeException('Component snapshot manifest insert failed.');
         }
         return $snapshotId;
     }

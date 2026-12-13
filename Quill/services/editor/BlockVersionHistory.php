@@ -39,7 +39,7 @@ final class BlockVersionHistory
                         $model->revision = ($latest?->revision ?? 0) + 1;
                         $model->admin_id = $adminId;
                         $model->setDocument($own);
-                        if ($model->saveModel() === null) throw new \RuntimeException('Unable to save block history.');
+                        if ($model->save() === null) throw new \RuntimeException('Unable to save block history.');
                     }
                 }
                 $visit($block->children ?? []);
@@ -95,7 +95,7 @@ final class BlockVersionHistory
     {
         $scope = $this->scope($owner, $uid);
         $model = (new QuillBlockRevision())->useConnectionFrom($owner);
-        $count = $model->table($model->model_source)->select(['COUNT(*) AS total'])->where($scope)->first();
+        $count = $model->table($model->source)->select(['COUNT(*) AS total'])->where($scope)->first();
         $total = (int) ($count['total'] ?? 0);
         $page = min($page, max(1, (int) ceil($total / 10)));
         $rows = $model->newQuery()->where($scope)->orderBy('revision', 'DESC')->getModels(10, ($page - 1) * 10);

@@ -7,7 +7,7 @@ use model\interfaces\IRelationBelongs;
 /** @property QuillPage|null $page */
 class QuillDynamicRoute extends QuillModel implements IRelationBelongs
 {
-    public ?string $model_source = 'quill_dynamic_route';
+    public function inferSourceName(): string { return 'quill_dynamic_route'; }
 
     protected function writableAttributes(): ?array
     {
